@@ -69,20 +69,35 @@ instantly, so a later mode could never be shown). `llm` always includes the page
 better), so it shares the fetch with `title` and starts its call when that finishes; `--no-fetch` and `fetch.skip_hosts` still
 switch the fetch off, and a skipped host never reaches the model.
 
-A replacement happens only while it is safe: nothing is typed, clicked or pressed after the last edit (checked with the
-system's last-input time for key presses and mouse clicks), the same app is in front, and, where the app reports it, the
-selection is still exactly the label. Otherwise that label and everything after it are dropped and your text is left alone.
-A replacement needs the old label to be countable (see "known limits"); if it is not, the first label stands. The label is
-re-selected after each replacement when `select_label` is on, otherwise the caret stays just after it. There is a small gap
-between the check and the keystrokes (about 0.1 s); if you type inside it, your first characters may land in the old label.
+A replacement happens only while it is safe, and any doubt, including a check that cannot be read, drops it and every later
+one (your text is never touched on a guess). Immediately before the keystrokes (after waiting for held modifier keys) it checks that:
+
+- no newer hotkey press has started (each press claims `~/.cache/pretty-paste/active`; an older run that is still waiting sees it
+  has been superseded and stops);
+- the same app is still in front (when the first paste could read it; `--no-context` turns replacement off altogether, since
+  it would have to look);
+- where the app reports a selection, it is the same range, in the same place, that the first paste left (checked right after
+  that paste too, and the label is not replaced at all if the app disagrees with what we meant to select);
+- no key press or mouse click has happened since our last edit (system last-input time; mouse movement, scrolling and bare modifier
+  presses do not count). Apps that report no selection at all (many Electron apps, Discord among them) are only protected by the
+  app and key/click checks, and I could not verify from here that keystrokes synthesized by System Events show up in that clock
+  (which is why a baseline is sampled after each of our own edits), so treat that guard as unproven until tried in those apps.
+
+A replacement also needs the old and new label to be countable (see "known limits"); a new label that is not (say, with a ™ or
+Vietnamese text) is skipped while a better answer can still arrive and applied, as the last label, if none can. A label that is
+unchanged, or that is itself a URL (editors turn that into a link of their own), is not pasted over a selection. The label is
+re-selected after each replacement when `select_label` is on, otherwise the caret stays just after it. There is still a window
+of roughly a tenth of a second or more (starting `osascript`) between the final check and the keystrokes; if you type inside it,
+your first characters may land in the old label. The clipboard is restored after each replacement only if it still holds what we
+put there.
 
 Timeouts are configurable (1 s each by default) and enforced as hard wall-clock limits by the caller (plus a small grace: 0.3 s for the
 fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. In `llm` mode the model
 call starts after the fetch, so the slowest case is roughly 3 s and the process stays alive that long (only when the model is slow, and
-it exits as soon as no pending mode could beat what is on screen). **CAPS+Cmd+Shift+V** wraps the destination
+it exits as soon as no pending mode could beat what is on screen, and it kills any model call still running when it exits; in a list like `title, llm` the model is still called, since all listed modes start together, so list only what you want to pay for). **CAPS+Cmd+Shift+V** wraps the destination
 in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
 An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link; it assumes you typed over the
-selected label (if the label is still selected, press Right once more). A second press also ends any pending replacement.
+selected label (if the label is still selected, press Right once more). A second press (of the hotkey) also ends any pending replacement.
 
 ## Quick start (nothing here touches your Karabiner configuration)
 
