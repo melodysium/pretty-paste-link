@@ -65,7 +65,7 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
                 show: Callable[..., str], *, limit_s: float, clock=time.monotonic) -> tuple[list[Event], str | None]:
     """Run every job on its own daemon thread and show labels as they arrive, best listed mode winning.
 
-    jobs[mode]() returns a label or None (no answer: failed, timed out, or nothing to say). `show(mode, label, first=bool)`
+    jobs[mode]() returns a label or None (no answer: failed, timed out, or nothing to say). `show(mode, label, first=bool, final=bool)`
     puts a label on screen and answers CONTINUE, DONE or DROPPED. Returns the events and the mode currently shown (None when
     nothing arrived: the caller then shows its own last-resort label). Stops as soon as no pending mode could beat the one
     shown, when `show` says so, or at `limit_s`; threads still running at that point are abandoned (they are daemons).
@@ -90,6 +90,7 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
         if m not in INSTANT:
             threading.Thread(target=run, args=(m,), daemon=True).start()
 
+    instant_listed = any(m in INSTANT for m in modes)
     results: dict[str, str] = {}
     pending = set(modes)
     shown: int | None = None
@@ -97,15 +98,15 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
     while pending:
         if shown is not None and all(order[p] > shown for p in pending):
             break   # whatever is still coming ranks below what is already on screen
-        remaining = limit_s - (clock() - t0)
-        if remaining <= 0:
-            break
+        remaining = max(limit_s - (clock() - t0), 0.0)   # at the limit, still read what already arrived
         try:
             mode, label = arrivals.get(timeout=remaining)
         except queue.Empty:
             break
         batch = [(mode, label)]
-        while True:   # answers that piled up while the last label was being typed are judged together: no pointless middle step
+        # Answers that piled up while the last label was being typed are judged together (no pointless middle step), except
+        # before the first label when an instant mode is listed: that one is always the first thing shown.
+        while shown is not None or not instant_listed:
             try:
                 batch.append(arrivals.get_nowait())
             except queue.Empty:
@@ -118,7 +119,8 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
         if best is None or (shown is not None and best >= shown):
             continue
         best_mode = modes[best]
-        verdict = show(best_mode, results[best_mode], first=shown is None)
+        final = all(order[p] > best for p in pending)   # nothing still pending could beat this label
+        verdict = show(best_mode, results[best_mode], first=shown is None, final=final)
         at = round((clock() - t0) * 1000)
         if verdict == DROPPED:
             events.append(Event(best_mode, results[best_mode], at, "dropped"))
