@@ -57,7 +57,7 @@ The structured version is [`examples.jsonl`](examples.jsonl).
 > i can hear [the beat](https://youtu.be/4feUSTS21-8) in my head just from this
 > imagining their little heads bobbing to it in unison
 
-> (in response to a [a meme](https://media.discordapp.net/attachments/1308753178543783967/1575263544302247946/stevenuniversetrans.png?ex=REDACTED&is=REDACTED&hm=REDACTED&format=webp&quality=lossless) about Steven Universe's VA Zyri coming out as trans)
+> (in response to a [a meme](https://media.discordapp.net/attachments/CHANNEL_ID/ATTACHMENT_ID/stevenuniversetrans.png?ex=REDACTED&is=REDACTED&hm=REDACTED&format=webp&quality=lossless) about Steven Universe's VA Zyri coming out as trans)
 > jeezus, SU Future wasn't just about Steven unraveling. 
 > her [letter](https://zyrifka.substack.com/p/a-letter) is really intense but wonderful to read.
 (ooh, meta, an example within the link context 🤭)
