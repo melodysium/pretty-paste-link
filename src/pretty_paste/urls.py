@@ -237,7 +237,7 @@ def is_simple_text(text: str) -> bool:
 
 # --------------------------------------------------------------------------- tracking parameters
 
-# Only these are ever removed. Anything not named here (publication ids, page numbers, timestamps `t=`,
+# Only these are ever removed (plus `utm_*`, a well-known family). Anything not named here (publication ids, page numbers, timestamps `t=`,
 # signed-URL parts, `v=`, `list=`, ...) stays, because removing a parameter a site needs breaks the link.
 _TRACKING_EXACT = {
     "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "igshid", "mc_cid", "mc_eid",
@@ -248,13 +248,18 @@ _TRACKING_BY_HOST = {
     "youtube.com": {"si"}, "youtu.be": {"si"}, "spotify.com": {"si"},
 }
 # If any of these appear the URL is probably signed/expiring (e.g. Discord CDN, S3): never touch it.
-_SIGNATURE_HINTS = {"sig", "signature", "hm", "token", "expires", "x-amz-signature", "x-goog-signature", "se", "sp"}
+_SIGNATURE_HINTS = {
+    "sig", "signature", "hm", "token", "expires", "se", "sp", "policy", "key-pair-id", "x-amz-signature",
+    "x-amz-credential", "x-amz-security-token", "x-goog-signature", "x-goog-credential",
+}
 
 
 def strip_tracking(url: str, extra: tuple[str, ...] = ()) -> str:
     """Remove allow-listed tracking parameters, leaving every other byte of the URL exactly as it was."""
     parts = urlsplit(url)
     if not parts.query:
+        return url
+    if ";" in parts.query:   # legacy ';' separators: we can't tell which pair a ';' belongs to, so don't touch anything
         return url
     pairs = parts.query.split("&")
     names = [p.split("=", 1)[0].lower() for p in pairs]
@@ -270,6 +275,8 @@ def strip_tracking(url: str, extra: tuple[str, ...] = ()) -> str:
             if not (n.startswith("utm_") or n in _TRACKING_EXACT or n in host_names or n in extra_l)]
     if len(keep) == len(pairs):
         return url
+    keep = [p for p in keep if p != ""]   # we changed the query anyway: don't leave a dangling '&'
+
     head, _, frag = url.partition("#")
     base = head.split("?", 1)[0]
     return base + ("?" + "&".join(keep) if keep else "") + ("#" + frag if frag or "#" in url else "")

@@ -125,6 +125,15 @@ class StripTracking(unittest.TestCase):
         url = "https://bucket.s3.amazonaws.com/f?X-Amz-Signature=abc&utm_medium=x"
         self.assertEqual(urls.strip_tracking(url), url)
 
+    def test_semicolon_separated_queries_untouched_and_no_dangling_ampersand(self):
+        url = "https://e.com/a?a=1&ref_src=x;y=2"
+        self.assertEqual(urls.strip_tracking(url), url)
+        self.assertEqual(urls.strip_tracking("https://e.com/a?x=1&&utm_source=a"), "https://e.com/a?x=1")
+
+    def test_more_signed_url_shapes_untouched(self):
+        for url in ["https://cdn.example/f?Policy=a&Key-Pair-Id=b&utm_source=x", "https://s.example/f?X-Amz-Credential=c&utm_medium=x"]:
+            self.assertEqual(urls.strip_tracking(url), url)
+
     def test_user_extra_params(self):
         self.assertEqual(urls.strip_tracking("https://e.com/a?ref=nl&k=1", extra=("REF",)), "https://e.com/a?k=1")
 
