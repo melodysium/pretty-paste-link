@@ -293,7 +293,8 @@ class Display:
                     "could not confirm the selection after the paste: "
                     f"read {'ok' if sel.ok else 'failed'}, app {sel.bundle_id!r} (expected {self.bundle!r}), "
                     f"selection location {sel.location!r} length {sel.length!r} (expected length {self.expected_selection}), "
-                    f"selected text {None if sel.text is None else sel.text[:60]!r} (expected {self._label_text()[:60]!r})")
+                    # what the selection holds is the user's own text in the failing cases, so only its size and whether it matched are logged
+                    + ("" if sel.text is None else f", selected text {'matches' if sel.text == self._label_text() else 'differs'} ({len(sel.text)} characters)"))
                 return False
         except Exception:
             traceback.print_exc(file=sys.stderr)
@@ -317,7 +318,8 @@ class Display:
         The text itself decides when the app reports it: Firefox reports a selection range one longer than the text it
         selected, so comparing lengths alone would refuse every replacement there. Otherwise the length decides."""
         if self.selected and sel.text is not None:
-            return sel.text == self._label_text()
+            # the range may be longer than the text by the app's one-unit quirk (Firefox), never shorter and never by more
+            return sel.text == self._label_text() and (sel.length is None or 0 <= sel.length - self.expected_selection <= 1)
         return sel.length is None or sel.length == self.expected_selection
 
     def _expected_range(self) -> tuple[int, int] | None:
@@ -353,6 +355,8 @@ class Display:
                 return no("the selection is not where it was left")
             if sel.text != self._label_text():
                 return no("the selected text is not the label")
+            if expected is not None and sel.length is not None and sel.length != expected[1]:
+                return no("the selection's length changed")
         elif self.anchor.length is not None and (expected is None or (sel.location, sel.length) != expected):
             return no("the selection is not where it was left")
         if not activity.untouched_since(self.baseline):
