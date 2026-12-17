@@ -157,8 +157,9 @@ class ChooseLabel(unittest.TestCase):
         self.assertEqual(seen["title"], "Fetched Title")
 
     def test_single_mode_only(self):
-        with self.assertRaises(ValueError):
-            cli.choose_label("https://e.com/a-b", self.cfg(), mode="llm, url", fetch_enabled=False)
+        with self.assertRaises(ValueError) as cm:
+            cli.choose_label("https://e.com/a-b", self.cfg(), mode="llm, title", fetch_enabled=False)
+        self.assertIn("exactly one mode", str(cm.exception))
 
 
 if __name__ == "__main__":
@@ -170,6 +171,7 @@ class FailureSafety(unittest.TestCase):
         calls = []
         with mock.patch.object(typist, "wait_modifiers_released", return_value=True), \
              mock.patch.object(typist, "write_clipboard", side_effect=lambda t: calls.append(("clip", t))), \
+             mock.patch.object(typist, "read_clipboard", return_value="[a](u)"), \
              mock.patch.object(typist, "run_applescript", side_effect=typist.KeystrokeError("not allowed assistive access")), \
              mock.patch.object(typist.time, "sleep"):
             with self.assertRaises(typist.KeystrokeError):

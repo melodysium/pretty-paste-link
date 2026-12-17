@@ -50,7 +50,7 @@ class Orchestrate(unittest.TestCase):
         g = Gates("title", "llm")
         shown = []
 
-        def show(mode, label, *, first):
+        def show(mode, label, *, first, final=True):
             shown.append((mode, label, first))
             if mode == "url":
                 g.open("title")
@@ -68,7 +68,7 @@ class Orchestrate(unittest.TestCase):
         g = Gates("title", "llm")
         shown = []
 
-        def show(mode, label, *, first):
+        def show(mode, label, *, first, final=True):
             shown.append(mode)
             if mode == "url":
                 g.open("llm")       # the model answers before the title does
@@ -94,7 +94,7 @@ class Orchestrate(unittest.TestCase):
 
         shown = []
 
-        def show(mode, label, *, first):
+        def show(mode, label, *, first, final=True):
             shown.append(mode)
             if first:   # while "typing" the first label, both better answers arrive
                 g.open("title"); g.open("llm")
@@ -110,7 +110,7 @@ class Orchestrate(unittest.TestCase):
         g = Gates("title", "llm")
         shown = []
 
-        def show(mode, label, *, first):
+        def show(mode, label, *, first, final=True):
             shown.append((mode, first))
             if mode == "title":
                 g.open("llm")
@@ -125,7 +125,7 @@ class Orchestrate(unittest.TestCase):
         g = Gates("title", "llm")
         shown = []
 
-        def show(mode, label, *, first):
+        def show(mode, label, *, first, final=True):
             shown.append(mode)
             if mode == "url":
                 g.open("title")
@@ -140,11 +140,52 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(now, "url")
 
     def test_done_stops_waiting(self):
+        import time
         gate = threading.Event()
         jobs = {"url": lambda: "u", "llm": lambda: gate.wait(5) and "m"}
+        t0 = time.monotonic()
         events, now = self.run_it(["llm", "url"], jobs, lambda *a, **k: DONE, limit=5.0)
+        self.assertLess(time.monotonic() - t0, 2.0)   # did not sit out the limit
         self.assertEqual(now, "url")
         gate.set()
+
+    def test_url_is_always_the_first_label_even_when_the_others_answer_at_once(self):
+        for _ in range(60):
+            shown = []
+            jobs = {"url": lambda: "u", "title": lambda: "t", "llm": lambda: "m"}
+            self.run_it(["llm", "title", "url"], jobs, lambda mode, label, **k: shown.append(mode) or CONTINUE)
+            self.assertEqual(shown[0], "url")
+
+    def test_final_is_true_only_when_nothing_pending_can_beat_the_label(self):
+        g = Gates("title", "llm")
+        seen = []
+
+        def show(mode, label, *, first, final):
+            seen.append((mode, final))
+            if mode == "url":
+                g.open("title")
+            if mode == "title":
+                g.open("llm")
+            return CONTINUE
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", "m")}
+        self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(seen, [("url", False), ("title", False), ("llm", True)])
+
+    def test_answers_already_queued_are_still_read_at_the_limit(self):
+        import time
+        g = Gates("title")
+        shown = []
+
+        def show(mode, label, *, first, final=True):
+            shown.append(mode)
+            if first:
+                g.open("title")
+                time.sleep(0.5)   # typing the first label takes longer than the whole budget
+            return CONTINUE
+
+        self.run_it(["title", "url"], {"url": lambda: "u", "title": g.job("title", "t")}, show, limit=0.2)
+        self.assertEqual(shown, ["url", "title"])
 
     def test_nothing_arriving_returns_none_for_the_callers_last_resort(self):
         events, now = self.run_it(["llm", "title"], {"llm": lambda: None, "title": lambda: None}, lambda *a, **k: self.fail("shown"))

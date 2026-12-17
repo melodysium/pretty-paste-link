@@ -22,27 +22,43 @@ class Args:
     url = None
     no_embed = False
     embed = False
+    no_context = False
 
 
-def make_display(*, select_label=True, arrows=True, dry=False, bundle="com.example.App"):
+def make_display(*, select_label=True, dry=False, bundle="com.example.App", current=lambda: True, no_context=False):
     cfg = config.defaults()
     cfg.data["label"]["select_label"] = select_label
-    ctx = field.FieldContext(bundle_id=bundle)
     once = mock.Mock()
-    once.wait.return_value = ctx
-    d = cli.Display(url="https://e.com/a", cfg=cfg, args=Args(), clipboard="https://e.com/a", bundle_once=once, dry=dry,
-                    state_file=Path(tempfile.gettempdir()) / "pp-test-state.json")
-    return d
+    once.wait.return_value = field.FieldContext(bundle_id=bundle)
+    args = Args()
+    args.no_context = no_context
+    return cli.Display(url="https://e.com/a", cfg=cfg, args=args, clipboard="https://e.com/a", bundle_once=once, dry=dry,
+                       state_file=Path(tempfile.gettempdir()) / "pp-test-state.json", current=current)
 
 
 class Typing(unittest.TestCase):
-    """Patch every side effect: no clipboard, no osascript, no input queries."""
+    """Patch every side effect: no clipboard, no osascript, no input queries. replace_label is faked faithfully:
+    modifier wait first, then the guard, then the keystrokes."""
 
     def setUp(self):
         self.sent = []
+        self.arrows, self.modifiers_up, self.untouched = True, True, True
+        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b"))
+        self.keystroke_error = None
+
+        def fake_replace(plan, *, guard, **kw):
+            if not self.modifiers_up:
+                return False
+            if not guard():
+                return False
+            if self.keystroke_error:
+                raise self.keystroke_error
+            self.sent.append(("replace", plan))
+            return True
+
         self.patches = [
             mock.patch.object(typist, "execute", side_effect=lambda plan, **kw: self.sent.append(("execute", plan)) or {"modifiers_released": True, "arrows_sent": self.arrows}),
-            mock.patch.object(typist, "replace_label", side_effect=lambda plan, **kw: self.sent.append(("replace", plan)) or self.replace_ok),
+            mock.patch.object(typist, "replace_label", side_effect=fake_replace),
             mock.patch.object(activity, "last_input_time", return_value=100.0),
             mock.patch.object(activity, "untouched_since", side_effect=lambda b: self.untouched),
             mock.patch.object(field, "read_selection", side_effect=lambda: self.selection),
@@ -50,18 +66,19 @@ class Typing(unittest.TestCase):
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
-        self.arrows, self.replace_ok, self.untouched = True, True, True
-        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b"))
 
     def first(self, d, label="a b", mode="url"):
         return d.show(mode, label, first=True)
+
+    def replace(self, d, label, mode="title", final=True):
+        return d.show(mode, label, first=False, final=final)
 
 
 class Replace(Typing):
     def test_selected_label_is_pasted_over_and_reselected(self):
         d = make_display()
         self.assertEqual(self.first(d), CONTINUE)
-        self.assertEqual(d.show("title", "Better [Title]", first=False), CONTINUE)
+        self.assertEqual(self.replace(d, "Better [Title]"), CONTINUE)
         kind, plan = self.sent[-1]
         self.assertEqual(kind, "replace")
         self.assertEqual(plan.text, "Better \\[Title\\]")      # label only, escaped; the rest of the link stays put
@@ -69,42 +86,72 @@ class Replace(Typing):
         self.assertEqual(d.label, "Better [Title]")
 
     def test_unselected_label_is_selected_first(self):
-        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=0)
+        self.selection = field.Selection(bundle_id="com.example.App", location=3, length=0)
         d = make_display(select_label=False)
         self.assertEqual(self.first(d), CONTINUE)
-        d.show("title", "Better", first=False)
+        self.replace(d, "Better")
         plan = self.sent[-1][1]
         self.assertEqual((plan.pre_select, plan.select_left), (len("a b"), 0))
-        self.assertIn("using shift down", typist.applescript(plan, 0).split("keystroke")[0])   # selecting comes before the paste
 
     def test_chain_of_upgrades_tracks_the_new_label_length(self):
         d = make_display()
         self.first(d)
-        d.show("title", "Longer title here", first=False)
+        self.replace(d, "Longer title here")
         self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("Longer title here"))
-        d.show("llm", "Model", first=False)
+        self.replace(d, "Model", mode="llm")
         self.assertEqual(self.sent[-1][1].text, "Model")
+
+    def test_apps_that_report_no_selection_are_checked_by_app_and_activity_only(self):
+        self.selection = field.Selection(bundle_id="com.hnc.Discord")
+        d = make_display(bundle="com.hnc.Discord")
+        self.assertEqual(self.first(d), CONTINUE)
+        self.assertEqual(self.replace(d, "Better"), CONTINUE)
+        self.assertEqual(self.sent[-1][0], "replace")
 
     def test_no_replacement_when_arrows_could_not_be_sent(self):
         self.arrows = False
-        d = make_display()
-        self.assertEqual(self.first(d), DONE)
+        self.assertEqual(self.first(make_display()), DONE)
 
     def test_inexact_first_label_is_never_replaced(self):
-        d = make_display()
-        self.assertEqual(self.first(d, label="e\u0301clair"), DONE)
+        self.assertEqual(self.first(make_display(), label="e\u0301clair"), DONE)
 
-    def test_inexact_new_label_ends_the_upgrades(self):
+    def test_the_app_saying_the_selection_is_not_the_label_ends_it_before_it_starts(self):
+        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=99)
+        d = make_display()
+        self.assertEqual(self.first(d), DONE)
+        self.assertIn("not_replaceable", d.notes)
+
+    def test_no_context_means_no_replacement(self):
+        self.assertEqual(self.first(make_display(no_context=True)), DONE)
+
+    def test_an_unchanged_label_does_not_touch_the_document(self):
         d = make_display()
         self.first(d)
-        self.assertEqual(d.show("llm", "éclair", first=False), DONE)
+        self.sent.clear()
+        self.assertEqual(self.replace(d, "a b"), CONTINUE)
+        self.assertEqual(self.sent, [])
+
+    def test_a_label_that_is_a_url_is_not_pasted_over_a_selection(self):
+        d = make_display()
+        self.first(d)
+        self.sent.clear()
+        self.assertEqual(self.replace(d, "https://example.com/untitled"), CONTINUE)
+        self.assertEqual(self.sent, [])
+
+    def test_an_uncountable_label_is_held_back_while_a_better_answer_can_still_come(self):
+        d = make_display()
+        self.first(d)
+        self.sent.clear()
+        self.assertEqual(self.replace(d, "Game\u2122 Title", final=False), CONTINUE)
+        self.assertEqual(self.sent, [])                          # skipped, the chain goes on
+        self.assertEqual(self.replace(d, "Game\u2122 Title", final=True), DONE)   # nothing better can come: apply it, then stop
         self.assertEqual(self.sent[-1][1].select_left, 0)
         self.assertFalse(d.selected)
 
 
 class Refusals(Typing):
-    def start(self):
-        d = make_display()
+    def start(self, **kw):
+        d = make_display(**kw)
         self.first(d)
         self.sent.clear()
         return d
@@ -112,65 +159,173 @@ class Refusals(Typing):
     def test_key_or_click_since_the_last_edit(self):
         d = self.start()
         self.untouched = False
-        self.assertEqual(d.show("title", "T", first=False), DROPPED)
+        self.assertEqual(self.replace(d, "T"), DROPPED)
         self.assertEqual(self.sent, [])
+        self.assertIn("key or click", d.notes["dropped"])
 
     def test_selection_moved(self):
         d = self.start()
         self.selection = field.Selection(bundle_id="com.example.App", location=3, length=0)
-        self.assertEqual(d.show("title", "T", first=False), DROPPED)
+        self.assertEqual(self.replace(d, "T"), DROPPED)
+
+    def test_same_length_selection_somewhere_else(self):
+        d = self.start()
+        self.selection = field.Selection(bundle_id="com.example.App", location=10, length=3)
+        self.assertEqual(self.replace(d, "T"), DROPPED)
         self.assertEqual(self.sent, [])
 
-    def test_selection_unknown_to_the_app_is_not_a_reason_to_stop(self):
+    def test_a_failed_selection_read_is_doubt_not_permission(self):
         d = self.start()
-        self.selection = field.Selection(bundle_id="com.example.App")   # Electron apps often say nothing
-        self.assertEqual(d.show("title", "T", first=False), CONTINUE)
+        self.selection = field.Selection()
+        self.assertEqual(self.replace(d, "T"), DROPPED)
+        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b"))
+        d2 = self.start()
+        self.selection = field.Selection(bundle_id="com.example.App")   # the app used to report a range and now does not
+        self.assertEqual(self.replace(d2, "T"), DROPPED)
 
     def test_other_app_in_front(self):
         d = self.start()
         self.selection = field.Selection(bundle_id="com.other.App", location=0, length=3)
-        self.assertEqual(d.show("title", "T", first=False), DROPPED)
+        self.assertEqual(self.replace(d, "T"), DROPPED)
         self.assertEqual(self.sent, [])
+
+    def test_a_newer_hotkey_press_takes_over(self):
+        state = {"current": True}
+        d = self.start(current=lambda: state["current"])
+        state["current"] = False
+        self.assertEqual(self.replace(d, "T"), DROPPED)
+        self.assertEqual(self.sent, [])
+        self.assertIn("newer hotkey press", d.notes["dropped"])
 
     def test_modifier_key_held(self):
         d = self.start()
-        self.replace_ok = False
-        self.assertEqual(d.show("title", "T", first=False), DROPPED)
+        self.modifiers_up = False
+        self.assertEqual(self.replace(d, "T"), DROPPED)
         self.assertEqual(d.label, "a b")   # still what is on screen
 
-    def test_an_exception_while_replacing_is_a_drop_not_a_crash_or_a_second_paste(self):
+    def test_keystroke_failure_during_a_replacement_is_a_drop_not_a_crash(self):
+        d = self.start()
+        self.keystroke_error = typist.KeystrokeError("not allowed")
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(self.replace(d, "T"), DROPPED)
+
+    def test_an_exception_while_checking_is_a_drop_not_a_crash_or_a_second_paste(self):
         d = self.start()
         with mock.patch.object(field, "read_selection", side_effect=RuntimeError("x")), mock.patch("sys.stderr", new_callable=io.StringIO):
-            self.assertEqual(d.show("title", "T", first=False), DROPPED)
+            self.assertEqual(self.replace(d, "T"), DROPPED)
+
+    def test_a_failure_of_the_first_paste_is_not_swallowed(self):
+        d = make_display()
+        with mock.patch.object(typist, "execute", side_effect=typist.KeystrokeError("no")):
+            with self.assertRaises(typist.KeystrokeError):
+                d.show("url", "a b", first=True)
 
     def test_dry_run_checks_nothing_and_types_nothing(self):
         d = make_display(dry=True)
         self.assertEqual(self.first(d), CONTINUE)
-        self.assertEqual(d.show("title", "T", first=False), CONTINUE)
+        self.assertEqual(self.replace(d, "T"), CONTINUE)
         self.assertEqual(self.sent, [])
 
 
 class TypistPieces(unittest.TestCase):
-    def test_replace_label_sends_nothing_while_a_modifier_is_held(self):
-        with mock.patch.object(typist, "wait_modifiers_released", return_value=False), \
-             mock.patch.object(typist, "write_clipboard") as clip, mock.patch.object(typist, "run_applescript") as run:
-            self.assertFalse(typist.replace_label(typist.Plan("x", 0, 1), settle_ms=0, modifier_timeout_ms=0, restore_text="u"))
-        clip.assert_not_called()
-        run.assert_not_called()
+    def patched(self, **overrides):
+        self.events = []
+        kw = dict(
+            wait_modifiers_released=mock.Mock(return_value=True),
+            write_clipboard=mock.Mock(side_effect=lambda t: self.events.append(("write", t))),
+            read_clipboard=mock.Mock(return_value="new"),
+            run_applescript=mock.Mock(side_effect=lambda s: self.events.append(("keys", None))),
+        )
+        kw.update(overrides)
+        stack = []
+        for name, m in kw.items():
+            p = mock.patch.object(typist, name, m)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(typist.time, "sleep")
+        p.start()
+        self.addCleanup(p.stop)
+        return kw
 
-    def test_replace_label_restores_the_clipboard_even_if_the_keystrokes_fail(self):
-        calls = []
-        with mock.patch.object(typist, "wait_modifiers_released", return_value=True), \
-             mock.patch.object(typist, "write_clipboard", side_effect=lambda t: calls.append(t)), \
-             mock.patch.object(typist, "run_applescript", side_effect=typist.KeystrokeError("no")), mock.patch.object(typist.time, "sleep"):
-            with self.assertRaises(typist.KeystrokeError):
-                typist.replace_label(typist.Plan("new", 0, 3), settle_ms=0, modifier_timeout_ms=0, restore_text="https://u")
-        self.assertEqual(calls, ["new", "https://u"])
+    def test_nothing_is_sent_or_written_while_a_modifier_is_held(self):
+        kw = self.patched(wait_modifiers_released=mock.Mock(return_value=False))
+        guard = mock.Mock(return_value=True)
+        self.assertFalse(typist.replace_label(typist.Plan("x", 0, 1), guard=guard, settle_ms=0, modifier_timeout_ms=0, restore_text="u"))
+        kw["write_clipboard"].assert_not_called()
+        kw["run_applescript"].assert_not_called()
+        guard.assert_not_called()
+
+    def test_the_guard_runs_after_the_modifier_wait_and_right_before_the_keystrokes(self):
+        order = []
+        self.patched(wait_modifiers_released=mock.Mock(side_effect=lambda t: order.append("wait") or True),
+                     write_clipboard=mock.Mock(side_effect=lambda t: order.append("clip")),
+                     run_applescript=mock.Mock(side_effect=lambda s: order.append("keys")))
+        typist.replace_label(typist.Plan("x", 0, 1), guard=lambda: order.append("guard") or True, settle_ms=0, modifier_timeout_ms=0, restore_text=None)
+        self.assertEqual(order, ["wait", "clip", "guard", "keys"])
+
+    def test_a_refusing_guard_sends_no_keys_and_gives_the_clipboard_back(self):
+        kw = self.patched(read_clipboard=mock.Mock(return_value="new"))
+        self.assertFalse(typist.replace_label(typist.Plan("new", 0, 3), guard=lambda: False, settle_ms=0, modifier_timeout_ms=0, restore_text="https://u"))
+        kw["run_applescript"].assert_not_called()
+        self.assertEqual(self.events, [("write", "new"), ("write", "https://u")])
+
+    def test_clipboard_restored_even_if_the_keystrokes_fail(self):
+        self.patched(run_applescript=mock.Mock(side_effect=typist.KeystrokeError("no")))
+        with self.assertRaises(typist.KeystrokeError):
+            typist.replace_label(typist.Plan("new", 0, 3), guard=lambda: True, settle_ms=0, modifier_timeout_ms=0, restore_text="https://u")
+        self.assertEqual(self.events, [("write", "new"), ("write", "https://u")])
+
+    def test_a_clipboard_the_user_changed_meanwhile_is_left_alone(self):
+        self.patched(read_clipboard=mock.Mock(return_value="something the user copied"))
+        typist.replace_label(typist.Plan("new", 0, 3), guard=lambda: True, settle_ms=0, modifier_timeout_ms=0, restore_text="https://u")
+        self.assertEqual(self.events, [("write", "new"), ("keys", None)])
 
     def test_script_order_is_select_then_paste_then_reselect(self):
         script = typist.applescript(typist.Plan("x", 0, 2, pre_select=4), 100)
         self.assertLess(script.index("{123,123,123,123} using shift"), script.index('keystroke "v"'))
         self.assertLess(script.index('keystroke "v"'), script.index("{123,123} using shift"))
+
+
+class Supersession(unittest.TestCase):
+    def test_a_newer_claim_supersedes_an_older_one(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(cli, "_active_path", return_value=Path(td) / "active"):
+            first = cli._claim()
+            self.assertTrue(cli._is_current(first))
+            second = cli._claim()
+            self.assertFalse(cli._is_current(first))
+            self.assertTrue(cli._is_current(second))
+
+    def test_an_unreadable_claim_counts_as_superseded(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(cli, "_active_path", return_value=Path(td) / "missing"):
+            self.assertFalse(cli._is_current("x"))
+
+
+class ChildCleanup(unittest.TestCase):
+    def test_kill_outstanding_ends_a_running_model_process(self):
+        from pretty_paste import llm
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("r", llm._run_shell("sleep 30", None, 30)), daemon=True)
+        t.start()
+        for _ in range(100):
+            with llm._children_lock:
+                if llm._children:
+                    break
+            time.sleep(0.02)
+        llm.kill_outstanding()
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertNotEqual(out["r"].returncode, 0)
+        self.assertEqual(llm._children, set())
+
+
+class RemovedOption(unittest.TestCase):
+    def test_send_page_title_is_called_out_not_silently_ignored(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+            f.write("[llm]\nsend_page_title = false\n")
+        self.addCleanup(os.unlink, f.name)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            config.load(Path(f.name))
+        self.assertIn("send_page_title", err.getvalue())
 
 
 class Activity(unittest.TestCase):
@@ -208,6 +363,11 @@ class ReadSelection(unittest.TestCase):
 class EndToEnd(unittest.TestCase):
     """cli.main with --dry-run and the slow parts replaced: checks the wiring, ordering and the shared fetch."""
 
+    def setUp(self):
+        p = mock.patch.object(field, "read_field", return_value=field.FieldContext(bundle_id="com.example.App"))
+        p.start()
+        self.addCleanup(p.stop)
+
     def run_cli(self, *argv, fetch_result=None, predict=None, config_text=""):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
             f.write(config_text)
@@ -220,7 +380,7 @@ class EndToEnd(unittest.TestCase):
             self.addCleanup(p.stop)
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = cli.main(["--dry-run", "--no-context", "--config", f.name, "--url", "https://example.com/some-post", *argv])
+            code = cli.main(["--dry-run", "--config", f.name, "--url", "https://example.com/some-post", *argv])
         self.assertEqual(code, 0)
         return json.loads(buf.getvalue())
 
@@ -249,7 +409,7 @@ class EndToEnd(unittest.TestCase):
              mock.patch("pretty_paste.llm.predict", return_value="M"):
             buf = io.StringIO()
             with redirect_stdout(buf):
-                cli.main(["--dry-run", "--no-context", "--url", "https://example.com/x", "--mode", "llm, title, url"])
+                cli.main(["--dry-run", "--url", "https://example.com/x", "--mode", "llm, title, url"])
         self.assertEqual(fp.call_count, 1)
 
     def test_no_fetch_flag_means_no_title_for_the_model_either(self):
@@ -266,7 +426,7 @@ class EndToEnd(unittest.TestCase):
              mock.patch("pretty_paste.llm.predict", side_effect=lambda req, cfg: called.append("model") or "M"):
             buf = io.StringIO()
             with redirect_stdout(buf):
-                cli.main(["--dry-run", "--no-context", "--config", f.name, "--url", "https://example.com/some-post", "--mode", "llm, title, url"])
+                cli.main(["--dry-run", "--config", f.name, "--url", "https://example.com/some-post", "--mode", "llm, title, url"])
         self.assertEqual(called, [])
         self.assertEqual(json.loads(buf.getvalue())["final_label"], "some post")
 
