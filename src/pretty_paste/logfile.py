@@ -35,7 +35,8 @@ def append(path: Path, line: str, max_lines: int) -> None:
     max_lines <= 0 means never trim. The file is private to the user (0600); concurrent presses take turns.
 
     A trim rewrites the file from its start and cuts it to the new length afterwards, so there is never a moment at which the
-    file is empty (an interruption can at worst leave the tail of the old content after the new, which the next trim removes).
+    file is empty. An interruption between the two steps can leave a stale tail of the old content after the new lines (there
+    is no recovery for that: it needs the process to die in a window of microseconds).
     """
     line = " ".join(line.splitlines())
     if len(line) > MAX_RECORD_CHARS:
@@ -44,7 +45,11 @@ def append(path: Path, line: str, max_lines: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        os.fchmod(fd, 0o600)   # a log from an older version may have been created more openly
+        try:
+            if os.fstat(fd).st_mode & 0o077:
+                os.fchmod(fd, 0o600)   # a log from an older version may have been created more openly
+        except OSError:
+            pass                       # not ours, or not a regular file (/dev/null): leave it as it is
         fcntl.flock(fd, fcntl.LOCK_EX)
         size = os.fstat(fd).st_size
         torn = size > 0 and os.pread(fd, 1, size - 1) != b"\n"   # a last line that never got its newline

@@ -180,7 +180,7 @@ def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> su
 MAX_ERROR_CHARS = 200
 
 
-def describe_error(e: BaseException, timeout: float | None = None) -> str:
+def describe_error(e: BaseException) -> str:
     """One short line about a failure, safe to log and show: never the command line (it holds the whole prompt, and a
     `command` provider's text may hold a token), and never more than MAX_ERROR_CHARS."""
     if isinstance(e, subprocess.TimeoutExpired):

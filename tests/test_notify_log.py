@@ -169,6 +169,12 @@ class ConfigValues(unittest.TestCase):
         for name in ("cache_dir", "notify.methods", "notify.repeat_after_minutes", "log.max_lines", "log.file"):
             self.assertIn(name, err)
 
+    def test_a_section_that_is_not_a_table_falls_back(self):
+        cfg, err = self.load('notify = "x"\nlog = false\n')
+        self.assertEqual(cfg["log"]["max_lines"], 1000)
+        self.assertEqual(cfg["notify"]["repeat_after_minutes"], 30)
+        self.assertIn("notify", err)
+
     def test_a_single_method_name_is_a_list_of_one(self):
         cfg, err = self.load('[notify]\nmethods = "sound"\n')
         self.assertEqual((cfg["notify"]["methods"], err), (["sound"], ""))

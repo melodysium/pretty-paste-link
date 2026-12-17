@@ -186,6 +186,11 @@ def _sanitize(data: dict) -> None:
     def fallback(where: str, got) -> None:
         print(f"pretty-paste: ignoring {where} = {got!r}: using the default", file=sys.stderr)
 
+    for section in ("log", "notify"):   # `notify = "x"` would replace the whole table
+        if not isinstance(data[section], dict):
+            fallback(section, data[section])
+            data[section] = copy.deepcopy(DEFAULTS[section])
+
     if not isinstance(data["cache_dir"], str) or not data["cache_dir"].strip() or data["cache_dir"].strip() in (".", ".."):
         fallback("cache_dir", data["cache_dir"])
         data["cache_dir"] = DEFAULTS["cache_dir"]

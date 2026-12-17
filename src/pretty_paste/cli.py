@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
             except Exception:
                 traceback.print_exc(file=sys.stderr)
         if not args.dry_run:   # after the fallback paste: the user's text comes first, the announcement second
-            notify.report_error(_error_config(args), "crash", f"{type(e).__name__}: {e}")
+            notify.report_error(_error_config(args), "crash", llm.describe_error(e))
         return 1
     finally:
         llm.kill_outstanding(close=last_run)   # a model call abandoned by an early stop must not outlive the hotkey process
@@ -231,8 +231,8 @@ class Display:
             if first:
                 raise
             traceback.print_exc(file=sys.stderr)   # a failed upgrade must not undo or repeat the paste that already happened
-            self.notes["dropped"] = f"{mode}: {type(e).__name__}: {e}"
-            notify.report_error(self.cfg, "update", f"Could not update the label ({mode}): {type(e).__name__}: {e}")
+            self.notes["dropped"] = f"{mode}: {llm.describe_error(e)}"
+            notify.report_error(self.cfg, "update", f"Could not update the label ({mode}): {llm.describe_error(e)}")
             return DROPPED
 
     def _first(self, mode: str, label: str) -> str:
