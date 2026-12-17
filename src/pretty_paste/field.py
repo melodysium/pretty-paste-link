@@ -43,7 +43,7 @@ end tell
 '''
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Selection:
     ok: bool = True               # False: the query itself failed (timeout, error), which is not the same as "no range reported"
     bundle_id: str | None = None

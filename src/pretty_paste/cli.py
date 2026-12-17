@@ -78,8 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Karabiner has already swallowed the real Cmd+V, so an error here must never mean "nothing pasted"."""
+def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
+    """Karabiner has already swallowed the real Cmd+V, so an error here must never mean "nothing pasted".
+
+    last_run: this process exits right after (the real entry point): also refuse to start any new child process, so an
+    abandoned job thread cannot leave a model call behind.
+    """
     args = build_parser().parse_args(argv)
     llm.reopen()
     try:
@@ -94,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
                 traceback.print_exc(file=sys.stderr)
         return 1
     finally:
-        llm.kill_outstanding()   # a model call abandoned by an early stop must not outlive the hotkey process
+        llm.kill_outstanding(close=last_run)   # a model call abandoned by an early stop must not outlive the hotkey process
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -262,10 +266,11 @@ class Display:
         try:
             self.baseline = activity.last_input_time()
             for attempt in range(2):   # Accessibility can lag a moment behind the keystrokes that just ran
+                if attempt:
+                    time.sleep(0.1)
                 sel = field_mod.read_selection()
                 if sel.ok and (self.bundle is None or sel.bundle_id == self.bundle) and (sel.length is None or sel.length == self.expected_selection):
                     break
-                time.sleep(0.1)
             else:
                 self.notes["not_replaceable"] = "could not confirm the selection after the paste (read failed, other app, or a different selection)"
                 return False
@@ -273,6 +278,8 @@ class Display:
             traceback.print_exc(file=sys.stderr)
             return False
         self.anchor = sel
+        if self.bundle is None:
+            self.bundle = sel.bundle_id   # the early app lookup timed out; the one just made knows
         if sel.location is not None:
             own = len(urls._escape_label(self.label).encode("utf-16-le")) // 2
             self.label_start = sel.location if self.selected else sel.location - own
@@ -316,12 +323,15 @@ class Display:
         cfg, tc = self.cfg, self.cfg["typing"]
         label = urls.clean_label(label)
         if label == self.label:
+            self.notes.setdefault("skipped", f"{mode}: same label as already shown")
             return SKIPPED    # nothing to change: do not touch the document for it
         if urls.parse_clipboard_url(label) is not None:
+            self.notes.setdefault("skipped", f"{mode}: the label is a URL")
             return SKIPPED    # many editors turn "paste a URL over selected text" into a link of their own
         m = urls.label_markup(label)
         countable = m.exact and 0 < m.chars <= typist.MAX_ARROWS
         if not countable and not final:
+            self.notes.setdefault("skipped", f"{mode}: label not countable, waiting for a better one")
             return SKIPPED    # it would end every later replacement; wait for a better one if one can still come
         plan = typist.plan_replace(m.text, m.exact, m.chars, old_selected=self.selected, old_len=self.label_chars,
                                    select_label=cfg["label"]["select_label"])

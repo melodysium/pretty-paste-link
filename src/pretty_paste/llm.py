@@ -141,12 +141,12 @@ def reopen() -> None:
         _closed = False
 
 
-def kill_outstanding() -> None:
+def kill_outstanding(close: bool = False) -> None:
     """Kill any model/key child still running and refuse to start new ones: the hotkey process is about to exit and its
     timers die with it, so an abandoned job thread must not be able to leave a child behind."""
     global _closed
     with _children_lock:
-        _closed = True
+        _closed = _closed or close
         for proc in list(_children):
             if proc.poll() is None:
                 try:
