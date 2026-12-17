@@ -50,7 +50,7 @@ def main():
     if not (args.mode or args.export_batch or args.score_batch):
         ap.error("--mode is required")
     cfg = config.defaults()
-    cfg.data["fetch"]["skip_hosts"] = ["*"]  # belt and braces: eval never touches the network for titles
+    # No fetch happens here: choose_label is called with fetch_enabled=False and page titles come from the fixtures.
     lc = cfg["llm"]
     lc["timeout_seconds"] = args.timeout
     for k, v in (("provider", args.provider), ("model", args.model), ("base_url", args.base_url), ("command", args.command)):
