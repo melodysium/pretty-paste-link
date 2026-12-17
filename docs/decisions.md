@@ -13,6 +13,11 @@ Choices made while building, and why. Newest context last.
 | Discord embed suppression | A separate hotkey, CAPS+Cmd+Shift+V, which writes `[label](<url>)`. The desktop Discord app is also detected automatically; Discord in a browser cannot be. |
 | Empty vs. selected label | With a label, it is left selected; `empty_label = true` pastes `[](url)` with the caret inside instead. |
 | Link syntax | Markdown only. Other tools (issue trackers, wikis, chat) accept Markdown and convert it. |
+| Errors | Karabiner has already swallowed the real Cmd+V, so any failure falls back to a plain paste (unless keystrokes were already attempted, to avoid pasting twice) and the clipboard is restored in a `finally`. |
+| Caret math | Never guess: if the label or URL contains text whose arrow-key count is ambiguous (combining marks, joiners, flags, line breaks), the link is pasted and the caret left after it. A wrong selection would delete the user's own text. |
+| Untrusted text | Page titles, URL segments and model output are cleaned (control, bidi and zero-width characters removed, 100-character cap) and escaped (`[ ] \\ ` <`) before becoming link text; backslashes in destinations are percent-encoded. |
+| What a model sees of a URL | Scheme, host and path only. `skip_hosts` also keeps a host away from the model, not just from the page fetch. |
+| Provider keys | Never shared across providers; no key over plain http to a remote host; no redirects on authenticated requests. |
 | Default model provider | `claude_cli`: the `claude` CLI in print mode, through the user's own Claude Code login, so there is no API key to store and the provider is whatever the user's organization already permits. Direct API, OpenAI-compatible endpoints and on-device Apple models remain available but are not the default. See "Choosing a provider" in the README. |
 
 ## Ideas not built

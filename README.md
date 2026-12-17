@@ -33,6 +33,7 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Page-title fetch, including YouTube and Spotify via oEmbed | built; checked against the live example URLs |
 | Model labels: `claude` CLI, any shell command, Anthropic API, OpenAI-compatible endpoints, Apple on-device | built; request shapes tested against a local fake server; the Apple provider run for real; the `claude` CLI provider only against a stub |
 | Cautious tracking-parameter stripping (opt-in) | built; unit tested |
+| Failure safety: crash falls back to a plain paste; clipboard always restored; labels sanitized; fetches bounded | built; unit tested; reviewed by a read-only subagent |
 | Eval harness against the maintainer's real labels | built (results below) |
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; **not installed** |
 | **Live typing into an app** (paste, arrow keys, label selection, timing) | **not tested** |
@@ -72,6 +73,18 @@ scripts/eval.py --mode title                                               # sco
 
 ### Installing
 
+The rules fire only while Karabiner's `caps_lock pressed` variable is 1, i.e. you need a CAPS layer. If you don't have one,
+add this manipulator to your own rules (it makes holding CAPS set the variable; CAPS alone then does nothing):
+
+```json
+{
+    "type": "basic",
+    "from": { "key_code": "caps_lock", "modifiers": { "optional": ["any"] } },
+    "to": [{ "set_variable": { "name": "caps_lock pressed", "value": 1 } }],
+    "to_after_key_up": [{ "set_variable": { "name": "caps_lock pressed", "value": 0 } }]
+}
+```
+
 ```bash
 ln -s "$PWD/bin/pretty-paste" ~/.local/bin/pretty-paste
 mkdir -p ~/.cache/pretty-paste ~/.config/pretty-paste && cp config/config.toml ~/.config/pretty-paste/
@@ -93,10 +106,14 @@ instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{e
 
 ### Choosing a provider (and what leaves your machine)
 
-In `llm` mode the URL, page title and up to about 400 characters of text on each side of the caret are sent to the model
-(`send_field_text = false` keeps your surrounding prose out; `fetch.skip_hosts` blocks fetching and sending for matching
-hosts, such as internal wikis). **Check what your employer or organization allows before enabling it**: some only permit
-specific AI tools, and some forbid local open-weight models. The providers:
+In `llm` mode the model is sent: the URL's scheme, host and path (never the query, fragment or credentials, where tokens
+live), the page title and channel, up to about 400 characters of text on each side of the caret
+(`send_field_text = false` keeps your surrounding prose out), and the ~12 few-shot examples from `examples/examples.jsonl`.
+`fetch.skip_hosts` makes matching hosts (internal wikis, say) neither requested nor sent to a model at all. Page fetches
+refuse redirects to skipped hosts, non-http(s) schemes and literal private addresses, but resolve no DNS, so a public name
+pointing at a private address is not caught. **Check what your employer or organization allows before enabling the model
+mode**: some only permit specific AI tools, and some forbid local open-weight models. Two small files also hold full URLs:
+`~/.cache/pretty-paste/state.json` (only with `hop_out`) and the optional log (`[log] enabled`). The providers:
 
 - `claude_cli` (default): runs `claude -p` headless, with no tools, no MCP servers, no session saved, through your own
   Claude Code login. No API key to store, and it's whatever Claude Code your organization already permits. Process start-up
@@ -104,8 +121,26 @@ specific AI tools, and some forbid local open-weight models. The providers:
 - `command`: any program; the request JSON arrives on stdin and the label is read from stdout. Wire up anything.
 - `anthropic`: the Messages API directly. `openai_compatible`: any `/chat/completions` endpoint (OpenAI, a gateway, Ollama).
   Keys are never stored in the config: use `api_key_env` or `api_key_command` (for example a Keychain lookup).
-- `apple`: on-device Foundation Models via [helpers/apple-fm.swift](helpers/apple-fm.swift), compiled on first use. No network
-  and no key, but modest quality (below) and about 1.3 s warm.
+- `apple`: on-device Foundation Models via [helpers/apple-fm.swift](helpers/apple-fm.swift); run
+  `scripts/build-apple-helper.sh` once (it is never compiled on a keypress). No network and no key, but modest quality
+  (below) and about 1.3 s warm.
+
+Keys are read only from what you configured for that provider (`api_key_command`, an explicitly named `api_key_env`, or, for
+`anthropic`, `ANTHROPIC_API_KEY`); one provider's key is never sent to another's endpoint, never over plain http to a remote
+host, and never across a redirect.
+
+## Known limits
+
+- **Caret movement is exact only for simple text.** When a label or the URL contains combining marks, joiners, flags, skin
+  tones or line breaks, the tool pastes the link but leaves the caret after it rather than risk selecting your own words.
+  Apps that rewrite pasted Markdown (some rich-text composers) can still shift the selection; use `select_label = false`
+  there. In terminals and non-text contexts the arrow keys do whatever those do.
+- **Pasting is `keystroke "v"`**, which assumes a Latin keyboard layout. The clipboard is restored `paste_settle_ms` + 50 ms
+  after Cmd+V; an app that reads the pasteboard slowly (some web editors, remote desktops) may paste the restored URL
+  instead. Raise `paste_settle_ms`.
+- **Errors never eat the paste:** on any failure the original Cmd+V is sent as a plain paste and the reason goes to
+  `~/.cache/pretty-paste/stderr.log`.
+- Two very rapid presses can race on the clipboard; there is no lock.
 
 ## Results: label prediction against the maintainer's real labels
 
@@ -127,7 +162,7 @@ short). `scripts/eval.py --mode llm` runs the real configured provider.
 
 ```
 bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
-src/pretty_paste/           urls.py (heuristics, tracking, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
 config/                     config.toml, system-prompt.md
 helpers/apple-fm.swift      on-device model helper, compiled on first use into ~/.cache/pretty-paste/
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
