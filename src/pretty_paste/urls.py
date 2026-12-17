@@ -341,6 +341,19 @@ class Link:
     tail_exact: bool = True    # tail_len is exact
 
 
+@dataclass(frozen=True)
+class LabelMarkup:
+    text: str       # the label as written into the Markdown (escaped)
+    chars: int      # graphemes (what arrow keys step over)
+    utf16: int      # UTF-16 code units (what Accessibility selection ranges count)
+    exact: bool     # `chars` is certain (see is_simple_text)
+
+
+def label_markup(label: str) -> LabelMarkup:
+    escaped = _escape_label(label)
+    return LabelMarkup(escaped, grapheme_len(escaped), len(escaped.encode("utf-16-le")) // 2, is_simple_text(escaped))
+
+
 def build_link(label: str, url: str, *, suppress_embed: bool = False) -> Link:
     """Build `[label](url)`. suppress_embed wraps the destination in <...> (Discord: no preview card)."""
     dest = _safe_destination(url)

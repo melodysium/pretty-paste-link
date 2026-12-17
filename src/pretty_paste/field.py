@@ -29,6 +29,42 @@ end tell
 _BUNDLE_ONLY = '''tell application "System Events" to get bundle identifier of first application process whose frontmost is true'''
 
 
+_SELECTION = r'''
+tell application "System Events"
+  set p to first application process whose frontmost is true
+  set out to bundle identifier of p
+  try
+    set f to value of attribute "AXFocusedUIElement" of p
+    set r to value of attribute "AXSelectedTextRange" of f
+    set out to out & linefeed & (item 1 of r as text) & linefeed & (item 2 of r as text)
+  end try
+  return out
+end tell
+'''
+
+
+@dataclass
+class Selection:
+    bundle_id: str | None = None
+    location: int | None = None   # None: the app does not say (many Electron apps)
+    length: int | None = None
+
+
+def read_selection(timeout: float = 0.6) -> Selection:
+    """Frontmost app and the caret/selection range, without reading any text (cheap, and nothing is sent anywhere)."""
+    try:
+        out = subprocess.run(["osascript", "-e", _SELECTION], capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return Selection()
+    if out.returncode != 0:
+        return Selection()
+    lines = out.stdout.rstrip("\n").split("\n")
+    sel = Selection(bundle_id=lines[0].strip() or None)
+    if len(lines) >= 3 and re.fullmatch(r"\d+", lines[1].strip()) and re.fullmatch(r"\d+", lines[2].strip()):
+        sel.location, sel.length = int(lines[1]), int(lines[2])
+    return sel
+
+
 @dataclass
 class FieldContext:
     bundle_id: str | None = None

@@ -29,6 +29,7 @@ class Plan:
     lefts: int         # plain left-arrows after the paste (to reach the end of the label)
     select_left: int   # then shift+left-arrows (to select the label); 0 = just leave the caret
     rights: int = 0    # hop-out mode: right-arrows to move past the link instead
+    pre_select: int = 0   # replacing a label: shift+left-arrows *before* the paste, to select the old label first
 
 
 MAX_ARROWS = 1500  # a pathological URL must not become a huge key sequence
@@ -49,6 +50,8 @@ def _key_code_list(code: int, n: int) -> str:
 
 def applescript(plan: Plan, settle_ms: int) -> str:
     lines = ['tell application "System Events"']
+    if plan.pre_select:
+        lines.append(f"  key code {_key_code_list(KEY_LEFT, plan.pre_select)} using shift down")
     if plan.text:
         lines += ['  keystroke "v" using command down', f"  delay {settle_ms / 1000:.3f}"]
     if plan.lefts:
@@ -131,3 +134,30 @@ def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_tex
             except Exception:   # must not mask the keystroke error, or turn a finished paste into a reported failure
                 traceback.print_exc(file=sys.stderr)
     return {"modifiers_released": released, "arrows_sent": released and plan.lefts > 0}
+
+
+def plan_replace(label_markup: str, label_exact: bool, label_chars: int, *, old_selected: bool, old_len: int, select_label: bool) -> Plan:
+    """Swap the label already in the document for `label_markup` (the escaped label text, not the whole link).
+
+    The old label is either still selected (we left it so) or the caret sits right after it (select_label off), in which
+    case it is selected first. Afterwards the caret is right after the new label, which is then re-selected if wanted.
+    """
+    select = select_label and label_exact and 0 < label_chars <= MAX_ARROWS
+    return Plan(text=label_markup, lefts=0, select_left=label_chars if select else 0, pre_select=0 if old_selected else old_len)
+
+
+def replace_label(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> bool:
+    """Paste over the old label. False (and nothing sent) when a modifier key is still held: the arrows would combine with it."""
+    if not wait_modifiers_released(modifier_timeout_ms):
+        return False
+    write_clipboard(plan.text)
+    try:
+        run_applescript(applescript(plan, settle_ms))
+    finally:
+        if restore_text is not None:
+            try:
+                time.sleep(0.05)
+                write_clipboard(restore_text)
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+    return True
