@@ -98,7 +98,7 @@ Timeouts are configurable (1 s for the page fetch, 5 s for the model by default)
 fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. In `llm` mode the model
 call starts after the fetch, so the slowest case is roughly 7 s and the process stays alive that long (only when the model is slow, and
 it exits as soon as no pending mode could beat what is on screen, and it kills any model call still running when it exits; in a list like `title, llm` the model is still called, since all listed modes start together, so list only what you want to pay for). **CAPS+Cmd+Shift+V** wraps the destination
-in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
+in `<...>` (`[label](<url>)`), which suppresses Discord's embed card. The text is the same in every app: only the hotkey decides whether the destination is wrapped.
 An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link; it assumes you typed over the
 selected label (if the label is still selected, press Right once more). A second press (of the hotkey) also ends any pending replacement.
 
@@ -184,7 +184,7 @@ reaches the model sends:
   surrounding text out of every request, or `[context] read_field_text = false` to not read it at all;
 - the model instructions and about a dozen example links with their labels, from the files in this repository.
 
-The frontmost app's name is read to detect Discord but is not sent to the model.
+The frontmost app's identifier is read to check that you are still in the same app before a label is replaced; it is not sent to the model.
 
 **About "limited by Accessibility settings".** Reading the text around the caret goes through macOS's Accessibility API, by
 running `osascript`, which asks System Events for the focused text field's value. macOS controls that with two permissions,

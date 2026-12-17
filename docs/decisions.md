@@ -16,7 +16,7 @@ Choices made while building, and why. Newest context last.
 | Slug capitalization | Keep slug words as they are (`slug_case = "preserve"`); title-casing is an option. |
 | Tracking parameters | Preserved by default. `[url] strip_tracking = true` removes only an explicit allow-list (`utm_*`, `fbclid`, `gclid`, ..., and `si` on YouTube/Spotify). Every other parameter, the fragment, and anything that looks signed is left alone, because removing a parameter a site needs (for example a Substack publication id) breaks the link. |
 | Second press "hop-out" | Built, off by default (`hop_out = false`). |
-| Discord embed suppression | A separate hotkey, CAPS+Cmd+Shift+V, which writes `[label](<url>)`. The desktop Discord app is also detected automatically; Discord in a browser cannot be. |
+| Discord embed suppression | A separate hotkey, CAPS+Cmd+Shift+V, which writes `[label](<url>)`. The text never depends on the frontmost app: an earlier version wrapped the destination automatically when the Discord desktop app was in front, which surprised the maintainer (the plain hotkey must give the plain link), and could not cover Discord in a browser anyway. |
 | Empty vs. selected label | With a label, it is left selected; `empty_label = true` pastes `[](url)` with the caret inside instead. |
 | Link syntax | Markdown only. Other tools (issue trackers, wikis, chat) accept Markdown and convert it. |
 | Errors | Karabiner has already swallowed the real Cmd+V, so any failure falls back to a plain paste (unless keystrokes were already attempted, to avoid pasting twice) and the clipboard is restored in a `finally`. |
