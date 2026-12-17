@@ -1,0 +1,41 @@
+{
+    "title": "pretty-paste: CAPS + Cmd + V pastes a clipboard URL as a Markdown inline link",
+    "rules": [
+        {
+            "description": "pretty-paste: CAPS+Cmd+Shift+V = [label](<url>) (no embed card, for Discord)",
+            "manipulators": [
+                {
+                    "conditions": [
+                        { "name": "caps_lock pressed", "type": "variable_if", "value": 1 }
+                    ],
+                    "from": {
+                        "key_code": "v",
+                        "modifiers": { "mandatory": ["command", "shift"] }
+                    },
+                    "to": [
+                        { "shell_command": "\"$HOME/.local/bin/pretty-paste\" --no-embed 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                    ],
+                    "type": "basic"
+                }
+            ]
+        },
+        {
+            "description": "pretty-paste: CAPS+Cmd+V = [label](url) with the label selected",
+            "manipulators": [
+                {
+                    "conditions": [
+                        { "name": "caps_lock pressed", "type": "variable_if", "value": 1 }
+                    ],
+                    "from": {
+                        "key_code": "v",
+                        "modifiers": { "mandatory": ["command"] }
+                    },
+                    "to": [
+                        { "shell_command": "\"$HOME/.local/bin/pretty-paste\" 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                    ],
+                    "type": "basic"
+                }
+            ]
+        }
+    ]
+}
