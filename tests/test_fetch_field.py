@@ -87,12 +87,26 @@ class FetchHardening(unittest.TestCase):
         self.assertEqual(fetch.clean_title("Rust - A language empowering everyone"), "Rust - A language empowering everyone")
         self.assertEqual(fetch.clean_title("Cool post - Example Blog", brand="example blog"), "Cool post")
         self.assertEqual(fetch.clean_title("Cool post - YouTube"), "Cool post")
-        self.assertEqual(fetch.clean_title("Cool post | Any Site"), "Cool post")
+        self.assertEqual(fetch.clean_title("Cool post | YouTube"), "Cool post")
+        self.assertEqual(fetch.clean_title("Cool post | Any Site"), "Cool post | Any Site")
+        self.assertEqual(fetch.clean_title("Michelle Gurevich \u2013 There's No One Answer for Life"),
+                         "Michelle Gurevich \u2013 There's No One Answer for Life")
 
     def test_skip_hosts_matches_bare_domain_too(self):
         self.assertTrue(fetch.host_skipped("https://corp.example/x", ["*.corp.example"]))
         self.assertTrue(fetch.host_skipped("https://WIKI.corp.example/x", ["*.CORP.example"]))
         self.assertFalse(fetch.host_skipped("https://notcorp.example/x", ["*.corp.example"]))
+
+    def test_skip_hosts_ignores_trailing_dot_case_and_idn(self):
+        for url in ["https://wiki.corp.example./x", "https://WIKI.Corp.Example/x"]:
+            self.assertTrue(fetch.host_skipped(url, ["wiki.corp.example"]), url)
+        self.assertTrue(fetch.host_skipped("https://m\u00fcnchen.example/x", ["xn--mnchen-3ya.example"]))
+        self.assertTrue(fetch.host_skipped("https://xn--mnchen-3ya.example/x", ["m\u00fcnchen.example"]))
+
+    def test_numeric_and_odd_spellings_of_private_addresses_refused(self):
+        for h in ["127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "localhost.", "100.64.0.1", "::ffff:127.0.0.1",
+                  "[::ffff:10.0.0.1]", "0.0.0.0", "224.0.0.1", "fe80::1", "fd00::1"]:
+            self.assertTrue(fetch.is_private_host(h), h)
 
     def test_private_and_local_targets_refused(self):
         for h in ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "[::1]", "printer.local", "x.internal"]:

@@ -11,6 +11,7 @@ import fnmatch
 import ipaddress
 import json
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -23,10 +24,9 @@ from .urls import clean_label
 MAX_TITLE_CHARS = 200
 _HEAD_BYTES = 65536
 
-# Trailing " | Site", " · Site", " — Site", " – Site" decoration: unambiguous separators.
-_SITE_SUFFIX_RE = re.compile(r"\s+[|·—–]\s+[^|·—–]{1,40}$")
-# " - Site" is ambiguous ("Spider-Man - No Way Home"), so only strip it when the suffix is a known site or the URL's own brand.
-_HYPHEN_SUFFIX_RE = re.compile(r"\s+-\s+([^|·—–-]{1,40})$")
+# Trailing " | Site", " · Site", " — Site", " – Site", " - Site". Every one is ambiguous ("Spider-Man - No Way Home",
+# "Michelle Gurevich – There's No One Answer for Life"), so a suffix is only dropped when it is a known site or the URL's own brand.
+_SUFFIX_RE = re.compile(r"\s+[|\u00b7\u2014\u2013-]\s+([^|\u00b7\u2014\u2013-]{1,40})$")
 _KNOWN_SITES = {
     "youtube", "spotify", "wikipedia", "reddit", "github", "medium", "substack", "twitter", "x", "bluesky", "soundcloud",
     "bandcamp", "vimeo", "twitch", "stack overflow", "genius", "imgur", "tumblr", "pinterest", "linkedin", "facebook",
@@ -83,8 +83,8 @@ def extract_title(document: str) -> str | None:
 
 def clean_title(title: str, brand: str | None = None) -> str:
     """Drop one trailing site-name decoration: 'Foo bar - YouTube' -> 'Foo bar'."""
-    stripped = _SITE_SUFFIX_RE.sub("", title).strip()
-    m = _HYPHEN_SUFFIX_RE.search(stripped)
+    stripped = title.strip()
+    m = _SUFFIX_RE.search(stripped)
     if m:
         site = m.group(1).strip().casefold()
         if site in _KNOWN_SITES or (brand and site == brand.casefold()):
@@ -92,26 +92,43 @@ def clean_title(title: str, brand: str | None = None) -> str:
     return stripped or title
 
 
+def _norm_host(host: str) -> str:
+    """Lowercase, no trailing dot, punycode: so 'Wiki.Corp.com.' and 'wiki.corp.com' compare equal."""
+    host = host.strip().lower().rstrip(".")
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
 def host_skipped(url: str, patterns: list[str]) -> bool:
-    """fnmatch against the hostname; '*.corp.com' also covers 'corp.com' itself."""
-    host = (urlsplit(url).hostname or "").lower()
+    """fnmatch against the normalized hostname; '*.corp.com' also covers 'corp.com' itself."""
+    host = _norm_host(urlsplit(url).hostname or "")
     for p in patterns:
-        p = p.lower()
+        p = _norm_host(p)
         if fnmatch.fnmatch(host, p) or (p.startswith("*.") and host == p[2:]):
             return True
     return False
 
 
 def is_private_host(host: str) -> bool:
-    """Literal private/loopback/link-local addresses and obviously local names. (No DNS lookups.)"""
-    host = host.strip("[]").lower()
-    if host in ("localhost", "") or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
+    """Anything that isn't a public global address by its spelling: local names, and every way to write a private,
+    loopback, link-local, CGNAT or reserved IPv4/IPv6 address, including the short, decimal, hex and octal forms that
+    browsers and sockets accept ('127.1', '2130706433', '0x7f.0.0.1', '0177.0.0.1'). No DNS lookups are made."""
+    host = _norm_host(host.strip("[]"))
+    if host == "" or host == "localhost" or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
         return True
+    ip = None
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+        try:
+            ip = ipaddress.IPv4Address(socket.inet_aton(host))   # accepts the legacy numeric spellings
+        except OSError:
+            return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_multicast
 
 
 def _allowed(url: str, skip: list[str]) -> bool:
@@ -120,6 +137,8 @@ def _allowed(url: str, skip: list[str]) -> bool:
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    max_redirections = 3
+
     def __init__(self, skip: list[str]):
         self.skip = skip
 
@@ -148,7 +167,7 @@ def _get(url: str, cfg: dict, accept: str, deadline: float) -> tuple[str, bytes]
     skip = fc["skip_hosts"]
     if not _allowed(url, skip):
         return None
-    opener = urllib.request.build_opener(_CheckedRedirects(skip))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _CheckedRedirects(skip))   # no proxies: the checks above must describe where we connect
     req = urllib.request.Request(url, headers={"User-Agent": fc["user_agent"], "Accept": accept, "Accept-Language": "en"})
     try:
         remaining = deadline - time.monotonic()
