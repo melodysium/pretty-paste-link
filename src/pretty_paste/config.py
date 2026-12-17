@@ -1,0 +1,132 @@
+"""Configuration: built-in defaults, overridden by a TOML file.
+
+Search order for the file (first that exists wins):
+  1. $PRETTY_PASTE_CONFIG
+  2. ~/.config/pretty-paste/config.toml
+  3. <repo>/config/config.toml  (the checked-in defaults)
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import tomllib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+DEFAULTS: dict = {
+    # url   : instant guess from the URL alone
+    # title : fetch the page and use its <title>/og:title (falls back to url)
+    # llm   : ask a model (falls back to title, then url)
+    "mode": "url",
+    "url": {
+        # Remove well-known tracking parameters from the pasted URL. Off by default (the URL is pasted exactly as copied).
+        # Conservative on purpose: only an explicit allow-list is ever removed; every other parameter, the fragment,
+        # and signed/expiring URLs are left untouched. Add your own names under extra_params.
+        "strip_tracking": False,
+        "extra_params": [],
+    },
+    "label": {
+        "slug_case": "preserve",   # "preserve" | "title"
+        "select_label": True,      # leave the label selected so typing replaces it
+        "empty_label": False,      # paste `[](url)` with the caret inside the brackets, no guess at all
+    },
+    "typing": {
+        "paste_settle_ms": 120,    # wait after Cmd+V before moving the caret (apps paste asynchronously)
+        "modifier_release_timeout_ms": 1500,  # wait for physical Cmd/Opt/Ctrl/Shift to be up before arrows
+        "restore_clipboard": True, # put the original URL back on the clipboard afterwards
+        "hop_out": False,          # a 2nd press shortly after jumps the caret past the link
+        "hop_out_window_seconds": 30,
+    },
+    "discord": {
+        # Frontmost-app bundle ids where the destination gets wrapped in <...> to suppress the embed card.
+        # (Browsers can't be detected this way: use the --no-embed hotkey variant for Discord-in-browser.)
+        "no_embed_bundle_ids": ["com.hnc.Discord"],
+    },
+    "fetch": {
+        "timeout_seconds": 1.0,   # page-title fetch; on timeout the URL guess is used
+        "max_bytes": 262144,
+        "user_agent": "pretty-paste/0.1 (+local hotkey tool)",
+        "skip_hosts": [],          # glob patterns, e.g. ["*.example-corp.com"]: never fetch these
+    },
+    "context": {
+        "read_field_text": True,   # best effort: text around the caret via the Accessibility API
+        "max_chars_each_side": 400,
+    },
+    "llm": {
+        # "claude_cli" (the `claude` CLI: runs through your own Claude Code login, no API key)
+        # | "command" (any program) | "anthropic" (direct API, key needed) | "openai_compatible" | "apple" (on-device)
+        "provider": "claude_cli",
+        "model": "haiku",          # claude_cli takes an alias ("haiku") or full id; anthropic wants a full id
+        "claude_command": "claude",
+        "base_url": "",            # openai_compatible only, e.g. http://localhost:11434/v1
+        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste -w`
+        "command": "",             # provider=command: reads JSON request on stdin, prints the label
+        "timeout_seconds": 1.0,   # model call; on timeout the page title is used (so worst case is fetch + model)
+        "max_tokens": 40,
+        "temperature": 0.2,
+        "system_prompt_file": "system-prompt.md",
+        "examples_file": "",       # path to examples.jsonl used to fill {{examples}} in the prompt
+        "max_examples": 12,
+        "send_page_title": True,   # include fetched page title in the request
+        "send_field_text": True,   # include text around the caret in the request
+    },
+    "log": {"enabled": False, "file": "~/.cache/pretty-paste/pretty-paste.log"},
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def find_config_path(env: dict | None = None) -> Path | None:
+    env = os.environ if env is None else env
+    candidates = []
+    if env.get("PRETTY_PASTE_CONFIG"):
+        candidates.append(Path(env["PRETTY_PASTE_CONFIG"]).expanduser())
+    candidates.append(Path("~/.config/pretty-paste/config.toml").expanduser())
+    candidates.append(REPO_ROOT / "config" / "config.toml")
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
+class Config:
+    def __init__(self, data: dict, path: Path | None):
+        self.data = data
+        self.path = path
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    @property
+    def base_dir(self) -> Path:
+        return self.path.parent if self.path else REPO_ROOT / "config"
+
+    def resolve_file(self, name: str) -> Path | None:
+        """Resolve a file named in the config relative to the config's directory, then the repo's."""
+        if not name:
+            return None
+        p = Path(name).expanduser()
+        for cand in ([p] if p.is_absolute() else [self.base_dir / p, REPO_ROOT / "config" / p, REPO_ROOT / p]):
+            if cand.is_file():
+                return cand
+        return None
+
+
+def load(path: Path | None = None, env: dict | None = None) -> Config:
+    path = path or find_config_path(env)
+    data = DEFAULTS
+    if path:
+        with open(path, "rb") as f:
+            data = _merge(DEFAULTS, tomllib.load(f))
+    return Config(copy.deepcopy(data), path)

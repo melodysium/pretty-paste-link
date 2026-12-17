@@ -1,0 +1,49 @@
+# pretty-paste configuration. Copy to ~/.config/pretty-paste/config.toml to override per machine.
+# Only keys you set are overridden; everything else falls back to the built-in defaults
+# (see src/pretty_paste/config.py for the full list).
+
+# What produces the display text:
+#   "url"   : instant guess from the URL alone (default; no network)
+#   "title" : fetch the page and use its title (falls back to the URL guess)
+#   "llm"   : ask a model (falls back to title, then URL guess)
+mode = "url"
+
+[url]
+strip_tracking = false      # true: drop utm_*, fbclid, gclid, ... (and `si` on YouTube/Spotify); nothing else is touched
+# extra_params = ["ref"]    # add your own names to strip
+
+[label]
+slug_case = "preserve"      # "preserve" or "title" (turn "anthropic-are-the-good-guys" into title case)
+select_label = true         # leave the label selected, so typing replaces it
+
+[typing]
+paste_settle_ms = 120       # raise this if the caret lands in the wrong place (slow apps)
+restore_clipboard = true    # put the original URL back on the clipboard afterwards
+hop_out = false             # second press within the window jumps the caret past the link
+
+[llm]
+# --- which model -------------------------------------------------------------------------
+provider = "claude_cli"     # "claude_cli" | "command" | "anthropic" | "openai_compatible" | "apple"
+model = "haiku"             # claude_cli: alias or id; anthropic: a full model id such as claude-haiku-5-5
+# claude_command = "claude"
+# base_url = "http://localhost:11434/v1"      # openai_compatible (Ollama shown)
+# --- credentials (never put the key itself in this file) ------------------------------------
+api_key_env = "ANTHROPIC_API_KEY"
+# api_key_command = "security find-generic-password -s pretty-paste -w"
+# --- behaviour ---------------------------------------------------------------------------
+timeout_seconds = 1.0       # model call; on timeout the page title is used (worst case: fetch + model)
+max_tokens = 40
+temperature = 0.2
+system_prompt_file = "system-prompt.md"   # edit this file to change the instructions
+examples_file = "../examples/examples.jsonl"   # fills {{examples}} in the prompt
+max_examples = 12
+send_page_title = true
+send_field_text = true      # text around the caret, when readable via Accessibility
+
+[fetch]
+timeout_seconds = 1.0       # page-title fetch; on timeout the URL guess is used
+# Hosts whose pages must never be requested or sent to a model (glob patterns).
+skip_hosts = []
+
+[log]
+enabled = false
