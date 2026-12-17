@@ -1,0 +1,27 @@
+# Decisions
+
+Choices made while building, and why. Newest context last.
+
+| Question | Decision |
+|---|---|
+| Default mode | `url`: instant and offline. `title` and `llm` are opt-in in the config. |
+| Model-call budget | 1 second by default, configurable. On timeout the page title is used. |
+| Page-title fetch budget | 1 second by default, configurable. On timeout the URL guess is used. Worst case is fetch plus model, about 2 seconds. |
+| Slug capitalization | Keep slug words as they are (`slug_case = "preserve"`); title-casing is an option. |
+| Tracking parameters | Preserved by default. `[url] strip_tracking = true` removes only an explicit allow-list (`utm_*`, `fbclid`, `gclid`, ..., and `si` on YouTube/Spotify). Every other parameter, the fragment, and anything that looks signed is left alone, because removing a parameter a site needs (for example a Substack publication id) breaks the link. |
+| Second press "hop-out" | Built, off by default (`hop_out = false`). |
+| Discord embed suppression | A separate hotkey, CAPS+Cmd+Shift+V, which writes `[label](<url>)`. The desktop Discord app is also detected automatically; Discord in a browser cannot be. |
+| Empty vs. selected label | With a label, it is left selected; `empty_label = true` pastes `[](url)` with the caret inside instead. |
+| Link syntax | Markdown only. Other tools (issue trackers, wikis, chat) accept Markdown and convert it. |
+| Default model provider | `claude_cli`: the `claude` CLI in print mode, through the user's own Claude Code login, so there is no API key to store and the provider is whatever the user's organization already permits. Direct API, OpenAI-compatible endpoints and on-device Apple models remain available but are not the default. See "Choosing a provider" in the README. |
+
+## Ideas not built
+
+- **A typed decision model first.** Small models such as [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
+  take similar inputs to an LLM but only emit a type-safe structured value (compare
+  [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), which constrain a
+  general model instead). One could pick the strategy per link (page title, last segment, ask a larger model) and
+  branch. Not built: higher modes generally do better anyway, and quality probably doesn't vary enough per link to pay for
+  an extra stage. Worth revisiting if latency or cost starts to matter.
+- **Paste the instant guess, then swap in the model's label** if nothing has been typed yet.
+- **Stripping tracking parameters per site**, beyond the conservative allow-list.

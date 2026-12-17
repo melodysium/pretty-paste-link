@@ -1,0 +1,142 @@
+README: 🤖 AI-generated  
+Underlying work: 🤖 AI, minimal human oversight  
+usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~10.9M tokens (10.3M cache reads, 512k new input, 133k output) across 2 subagents · ~$3.88 est.
+
+---
+
+> **Disclaimer: this project is fully vibe coded.** Claude (via Claude Code) wrote all of the code, tests and docs here, and
+> the maintainer who directed it has not reviewed the code themself. Its unit tests pass, but **the part that pastes and
+> moves the cursor in a real app (the keystroke path) has not been run live yet**, and the Karabiner rules are not
+> installed anywhere yet. Read the source before you rely on it. Bug reports and pull requests are welcome.
+
+# pretty-paste
+
+**CAPS + Command + V** turns a URL on your clipboard into a Markdown inline link, `[label](url)`, and leaves the label
+*selected* so you can type over it. For macOS, using [Karabiner-Elements](https://karabiner-elements.pqrs.org/) for the hotkey.
+
+```
+clipboard: https://nothinghuman.substack.com/p/anthropic-are-the-good-guys
+press:     CAPS+Cmd+V
+result:    [anthropic are the good guys](https://nothinghuman.substack.com/p/anthropic-are-the-good-guys)
+            └──────── selected, caret here ───────┘
+```
+
+If the clipboard isn't a single http(s) URL, it pastes normally, so the shortcut is always safe to press. The intent, the
+manual workflow it replaces, and the real examples it was designed against are in [docs/intent.md](docs/intent.md) and
+[examples/examples.md](examples/examples.md); the reasoning behind each choice is in [docs/decisions.md](docs/decisions.md).
+
+## Status
+
+| Piece | State |
+|---|---|
+| URL parsing, label heuristic, Markdown building (escaping, parentheses, `<url>` for Discord) | built; unit tested |
+| Page-title fetch, including YouTube and Spotify via oEmbed | built; checked against the live example URLs |
+| Model labels: `claude` CLI, any shell command, Anthropic API, OpenAI-compatible endpoints, Apple on-device | built; request shapes tested against a local fake server; the Apple provider run for real; the `claude` CLI provider only against a stub |
+| Cautious tracking-parameter stripping (opt-in) | built; unit tested |
+| Eval harness against the maintainer's real labels | built (results below) |
+| Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; **not installed** |
+| **Live typing into an app** (paste, arrow keys, label selection, timing) | **not tested** |
+| Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
+
+## How it works
+
+1. Karabiner runs `pretty-paste` when CAPS is held and you press Cmd+V ([karabiner/pretty-paste.json](karabiner/pretty-paste.json)).
+2. It reads the clipboard, picks a label (see modes), and builds `[label](url)`.
+3. It puts that on the clipboard, sends Cmd+V through System Events, then sends left-arrows to the end of the label and
+   shift+left-arrows to select it, then restores your clipboard.
+
+Why paste instead of typing: editors auto-pair `[` and `(` when typed, which would corrupt the link. Why wait for modifiers:
+Karabiner's Cmd may still be down when the arrows go out, and Cmd+Left means "start of line"; the tool waits (up to 1.5 s)
+for Cmd/Shift/Option/Ctrl to be released first.
+
+### Modes (`mode` in the config)
+
+| mode | the label comes from | cost |
+|---|---|---|
+| `url` (default) | the URL alone: the last path segment as words, or site + kind for opaque ids ("YouTube video", "Spotify track", "xkcd 3338", "my-repo PR 42") | instant, offline |
+| `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout |
+| `llm` | a model that sees the URL, page title and channel, and the text before and after the caret | plus model latency; falls back to `title`, then `url`, on any failure or timeout |
+
+Timeouts are configurable (1 s each by default), so the worst case is about 2 s. **CAPS+Cmd+Shift+V** wraps the destination
+in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
+An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link.
+
+## Quick start (nothing here touches your Karabiner configuration)
+
+```bash
+git clone https://github.com/melodysium/pretty-paste.git && cd pretty-paste
+PYTHONPATH=src python3 -m unittest discover -s tests -t .                  # tests (stdlib only, Python 3.11+)
+bin/pretty-paste --dry-run --no-context --url 'https://xkcd.com/3338/'    # shows exactly what it would paste and type
+scripts/eval.py --mode title                                               # score against the maintainer's real labels
+```
+
+### Installing
+
+```bash
+ln -s "$PWD/bin/pretty-paste" ~/.local/bin/pretty-paste
+mkdir -p ~/.cache/pretty-paste ~/.config/pretty-paste && cp config/config.toml ~/.config/pretty-paste/
+scripts/karabiner-patch.py --diff       # review: inserts two rules at the TOP of your selected profile
+scripts/karabiner-patch.py --apply      # writes karabiner.json (with a .bak); Karabiner reloads immediately
+```
+
+The rules must sit **above** any existing manipulator that also matches CAPS+V (for example one with `optional: any`),
+because Karabiner uses the first match; the patcher inserts at the top for that reason. It edits the file as text, so the
+rest of your formatting is untouched, and refuses to write if the result differs from a structural patch. The first live
+press may prompt for Accessibility or Automation permission for whichever process runs the shell command.
+
+## Configuration
+
+[config/config.toml](config/config.toml) (copy to `~/.config/pretty-paste/config.toml`; the first file found wins, or set
+`$PRETTY_PASTE_CONFIG`). Every key and its default is in [src/pretty_paste/config.py](src/pretty_paste/config.py). The model's
+instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{examples}}` placeholder is filled from
+[examples/examples.jsonl](examples/examples.jsonl), so adding a line there teaches the model.
+
+### Choosing a provider (and what leaves your machine)
+
+In `llm` mode the URL, page title and up to about 400 characters of text on each side of the caret are sent to the model
+(`send_field_text = false` keeps your surrounding prose out; `fetch.skip_hosts` blocks fetching and sending for matching
+hosts, such as internal wikis). **Check what your employer or organization allows before enabling it**: some only permit
+specific AI tools, and some forbid local open-weight models. The providers:
+
+- `claude_cli` (default): runs `claude -p` headless, with no tools, no MCP servers, no session saved, through your own
+  Claude Code login. No API key to store, and it's whatever Claude Code your organization already permits. Process start-up
+  probably costs more than the 1 s default budget; raise `[llm] timeout_seconds` if it keeps falling back. (Not yet measured.)
+- `command`: any program; the request JSON arrives on stdin and the label is read from stdout. Wire up anything.
+- `anthropic`: the Messages API directly. `openai_compatible`: any `/chat/completions` endpoint (OpenAI, a gateway, Ollama).
+  Keys are never stored in the config: use `api_key_env` or `api_key_command` (for example a Keychain lookup).
+- `apple`: on-device Foundation Models via [helpers/apple-fm.swift](helpers/apple-fm.swift), compiled on first use. No network
+  and no key, but modest quality (below) and about 1.3 s warm.
+
+## Results: label prediction against the maintainer's real labels
+
+23 of the 30 examples have real URLs. "match" means identical after folding case and punctuation; "close" means similar or
+containing.
+
+| approach | match | close | match + close |
+|---|---|---|---|
+| `url` heuristic | 1 | 4 | 22% |
+| `title` (cleaned page title) | 4 | 6 | 43% |
+| `llm`, Apple on-device model | 3 | 5 | 35% (and it refuses some inputs with a language guardrail error) |
+| `llm`, Haiku-class model (proxy: two subagent folds, each example left out of its own prompt) | 8 | 3 | 48% |
+
+The model number is a proxy rather than the real provider path, and n is small: read it as "the prompt works", not a
+benchmark. Many remaining misses need knowledge only the writer has ("the beat", "today's xkcd", the opening sentence of a
+short). `scripts/eval.py --mode llm` runs the real configured provider.
+
+## Layout
+
+```
+bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
+src/pretty_paste/           urls.py (heuristics, tracking, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+config/                     config.toml, system-prompt.md
+helpers/apple-fm.swift      on-device model helper, compiled on first use into ~/.cache/pretty-paste/
+karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
+examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
+scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
+tests/                      stdlib unittest; no network, never a real model
+docs/                       intent.md, decisions.md
+```
+
+## License
+
+[MIT](LICENSE)
