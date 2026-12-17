@@ -208,6 +208,39 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual([e.action for e in events], ["paste"])    # no false "replace" event
         self.assertEqual(now, "url")
 
+    def test_after_a_final_skip_the_next_best_answer_is_still_offered(self):
+        from pretty_paste.modes import SKIPPED
+        g = Gates("title", "llm")
+        calls = []
+
+        def show(mode, label, *, first, final):
+            calls.append((mode, label, final))
+            if first:
+                g.open("title"); g.open("llm")      # both better answers pile up while the first label is typed
+                import time; time.sleep(0.2)
+                return CONTINUE
+            return SKIPPED if label == "u" else CONTINUE   # the model just repeated the url guess
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "Title"), "llm": g.job("llm", "u")}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual([(m, l) for m, l, _ in calls], [("url", "u"), ("llm", "u"), ("title", "Title")])
+        self.assertEqual(now, "title")
+
+    def test_a_held_back_label_is_offered_one_last_time_when_the_limit_hits(self):
+        from pretty_paste.modes import SKIPPED
+        hang = threading.Event()
+        calls = []
+
+        def show(mode, label, *, first, final):
+            calls.append((mode, final))
+            return SKIPPED if not final else CONTINUE
+
+        jobs = {"url": lambda: "u", "title": lambda: "t", "llm": lambda: hang.wait(5) and "m"}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show, limit=0.4)
+        self.assertEqual(calls[-1], ("title", True))
+        self.assertEqual(now, "title")
+        hang.set()
+
     def test_answers_already_queued_are_still_read_at_the_limit(self):
         import time
         g = Gates("title")

@@ -312,7 +312,7 @@ class ChildCleanup(unittest.TestCase):
                 if llm._children:
                     break
             time.sleep(0.02)
-        llm.kill_outstanding()
+        llm.kill_outstanding(close=True)
         t.join(5)
         self.assertFalse(t.is_alive())
         self.assertNotEqual(out["r"].returncode, 0)
@@ -392,6 +392,11 @@ class LocationTracking(Typing):
 
 
 class AnchorRead(Typing):
+    def test_the_app_the_early_lookup_missed_is_learned_from_the_anchor(self):
+        d = make_display(bundle=None)
+        self.assertEqual(self.first(d), CONTINUE)
+        self.assertEqual(d.bundle, "com.example.App")
+
     def test_a_failed_read_after_the_paste_means_no_replacements(self):
         self.selection = field.Selection(ok=False)
         d = make_display()
@@ -448,12 +453,12 @@ class ReadSelection(unittest.TestCase):
     def test_parses_bundle_and_range(self):
         out = mock.Mock(returncode=0, stdout="com.x.App\n12\n5\n")
         with mock.patch.object(field.subprocess, "run", return_value=out):
-            self.assertEqual(field.read_selection(), field.Selection(True, "com.x.App", 12, 5))
+            self.assertEqual(field.read_selection(), field.Selection(bundle_id="com.x.App", location=12, length=5))
 
     def test_apps_without_a_range_still_name_themselves(self):
         out = mock.Mock(returncode=0, stdout="com.hnc.Discord\n")
         with mock.patch.object(field.subprocess, "run", return_value=out):
-            self.assertEqual(field.read_selection(), field.Selection(True, "com.hnc.Discord", None, None))
+            self.assertEqual(field.read_selection(), field.Selection(bundle_id="com.hnc.Discord"))
 
     def test_a_failed_query_is_marked_failed_not_empty(self):
         with mock.patch.object(field.subprocess, "run", side_effect=OSError):
