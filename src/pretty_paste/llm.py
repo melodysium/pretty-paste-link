@@ -66,9 +66,9 @@ def redact_url(url: str) -> str:
     return urlunsplit((p.scheme, host, p.path, "", ""))
 
 
-def format_request(req: Request, *, with_title: bool = True, with_field: bool = True, side_chars: int = 400) -> str:
+def format_request(req: Request, *, with_field: bool = True, side_chars: int = 400) -> str:
     lines = [f"URL: {redact_url(req.url)}"]
-    if with_title and req.page_title:
+    if req.page_title:
         lines.append(f"Page title: {req.page_title}")
         if req.page_author:
             lines.append(f"Page author or channel: {req.page_author}")
@@ -250,7 +250,6 @@ def predict(req: Request, cfg: Config) -> str | None:
         system = build_system_prompt(cfg, req.exclude_example_ids)
         user = format_request(
             req,
-            with_title=lc["send_page_title"],
             with_field=lc["send_field_text"],
             side_chars=cfg["context"]["max_chars_each_side"],
         )

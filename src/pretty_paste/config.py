@@ -16,9 +16,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULTS: dict = {
-    # url   : instant guess from the URL alone
-    # title : fetch the page and use its <title>/og:title (falls back to url)
-    # llm   : ask a model (falls back to title, then url)
+    # A comma-separated priority list ("llm, title, url") or a TOML array. All listed modes run at once; the label on screen is
+    # always the answer of the earliest listed mode that has arrived, replaced in place as better ones come in.
+    #   url   : instant guess from the URL alone (nothing may be listed after it)
+    #   title : the page's <title>/og:title
+    #   llm   : ask a model; it always sees the page title too (the fetch is part of this mode)
     "mode": "url",
     "url": {
         # Remove well-known tracking parameters from the pasted URL. Off by default (the URL is pasted exactly as copied).
@@ -64,13 +66,12 @@ DEFAULTS: dict = {
         "api_key_env": "",         # name of an env var holding the key; anthropic also tries ANTHROPIC_API_KEY, others never default
         "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste -w`
         "command": "",             # provider=command: reads JSON request on stdin, prints the label
-        "timeout_seconds": 1.0,   # model call; on timeout the page title is used (so worst case is fetch + model)
+        "timeout_seconds": 1.0,   # model call; on timeout this mode has no answer (the model starts after the page fetch, so fetch + model)
         "max_tokens": 40,
         "temperature": 0.2,
         "system_prompt_file": "system-prompt.md",
         "examples_file": "",       # path to examples.jsonl used to fill {{examples}} in the prompt
         "max_examples": 12,
-        "send_page_title": True,   # include fetched page title in the request
         "send_field_text": True,   # include text around the caret in the request
     },
     "log": {"enabled": False, "file": "~/.cache/pretty-paste/pretty-paste.log"},

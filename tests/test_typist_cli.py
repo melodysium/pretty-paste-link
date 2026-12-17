@@ -139,13 +139,26 @@ class ChooseLabel(unittest.TestCase):
         d = cli.choose_label("https://youtu.be/xNAQ740Ahzs", self.cfg(), mode="title", page_title="Outer Wilds - Bonk% - YouTube", fetch_enabled=False)
         self.assertEqual((d.label, d.source), ("Outer Wilds - Bonk%", "title"))
 
-    def test_llm_mode_prefers_model_then_title_then_url(self):
+    def test_llm_mode_uses_the_model_and_otherwise_the_url_guess_only(self):
         cfg = self.cfg()
         with mock.patch("pretty_paste.llm.predict", return_value="Model Label"):
             self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", page_title="T", fetch_enabled=False).label, "Model Label")
         with mock.patch("pretty_paste.llm.predict", return_value=None):
-            self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", page_title="T", fetch_enabled=False).label, "T")
-            self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", fetch_enabled=False).label, "a b")
+            # a single mode never borrows another: list "llm, title, url" for that
+            self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", page_title="T", fetch_enabled=False).label, "a b")
+
+    def test_llm_always_gets_the_page_title(self):
+        seen = {}
+        def fake_predict(req, cfg):
+            seen["title"] = req.page_title
+            return "L"
+        with mock.patch("pretty_paste.llm.predict", side_effect=fake_predict):
+            cli.choose_label("https://e.com/a-b", self.cfg(), mode="llm", page_title="Fetched Title", fetch_enabled=False)
+        self.assertEqual(seen["title"], "Fetched Title")
+
+    def test_single_mode_only(self):
+        with self.assertRaises(ValueError):
+            cli.choose_label("https://e.com/a-b", self.cfg(), mode="llm, url", fetch_enabled=False)
 
 
 if __name__ == "__main__":

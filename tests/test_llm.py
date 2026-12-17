@@ -44,11 +44,11 @@ class Prompt(unittest.TestCase):
         self.assertIn("Page title: T", text)
         self.assertIn('"…' + "x" * 10 + '"', text)
 
-    def test_request_format_can_omit_private_parts(self):
+    def test_request_format_can_omit_field_text_but_always_has_the_title(self):
         req = llm.Request(url="https://e.com/a", page_title="T", before="secret text", after="more")
-        text = llm.format_request(req, with_title=False, with_field=False)
+        text = llm.format_request(req, with_field=False)
         self.assertNotIn("secret", text)
-        self.assertNotIn("Page title", text)
+        self.assertIn("Page title: T", text)
 
 
 class _Handler(BaseHTTPRequestHandler):
