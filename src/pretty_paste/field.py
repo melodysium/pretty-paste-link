@@ -45,6 +45,7 @@ end tell
 
 @dataclass
 class Selection:
+    ok: bool = True               # False: the query itself failed (timeout, error), which is not the same as "no range reported"
     bundle_id: str | None = None
     location: int | None = None   # None: the app does not say (many Electron apps)
     length: int | None = None
@@ -55,9 +56,9 @@ def read_selection(timeout: float = 0.6) -> Selection:
     try:
         out = subprocess.run(["osascript", "-e", _SELECTION], capture_output=True, text=True, timeout=timeout)
     except Exception:
-        return Selection()
+        return Selection(ok=False)
     if out.returncode != 0:
-        return Selection()
+        return Selection(ok=False)
     lines = out.stdout.rstrip("\n").split("\n")
     sel = Selection(bundle_id=lines[0].strip() or None)
     if len(lines) >= 3 and re.fullmatch(r"\d+", lines[1].strip()) and re.fullmatch(r"\d+", lines[2].strip()):

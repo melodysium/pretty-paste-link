@@ -156,14 +156,16 @@ def plan_replace(label_markup: str, label_exact: bool, label_chars: int, *, old_
     return Plan(text=label_markup, lefts=0, select_left=label_chars if select else 0, pre_select=0 if old_selected else old_len)
 
 
-def replace_label(plan: Plan, *, guard, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> bool:
+def replace_label(plan: Plan, *, guard, precheck=lambda: True, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> bool:
     """Paste over the old label. False, with nothing typed, when a modifier key is still held (the arrows would combine with
-    it) or when `guard()` says the document is no longer as we left it.
+    it) or when `precheck()` / `guard()` say the document is no longer as we left it (the guard is the slow, thorough one).
 
     The guard runs last: after the modifier wait and after the clipboard is loaded, immediately before the keystrokes, so
     what it checked is as fresh as it can be (what remains is process start-up of osascript).
     """
     if not wait_modifiers_released(modifier_timeout_ms):
+        return False
+    if not precheck():   # the cheap checks first: do not put our text on the user's clipboard if it is already pointless
         return False
     write_clipboard(plan.text)
     sent = False

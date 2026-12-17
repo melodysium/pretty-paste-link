@@ -21,7 +21,7 @@ from . import field as field_mod
 from . import fetch, labeler, llm, modes as modes_mod, typist, urls
 from .field import FieldContext
 from .labeler import Decision, Once, choose_label   # noqa: F401  (choose_label: used by scripts/eval.py and tests)
-from .modes import CONTINUE, DONE, DROPPED
+from .modes import CONTINUE, DONE, DROPPED, SKIPPED
 
 
 def _state_path() -> Path:
@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Karabiner has already swallowed the real Cmd+V, so an error here must never mean "nothing pasted"."""
     args = build_parser().parse_args(argv)
+    llm.reopen()
     try:
         return _run(args)
     except Exception:
@@ -170,7 +171,7 @@ def _run(args: argparse.Namespace) -> int:
         events = [modes_mod.Event("empty", "", 0, "paste")]
     else:
         limit = max(labeler.fetch_limit(cfg) if needs_fetch else 0.0, labeler.FIELD_LIMIT_S + 0.5 if want_text else 0.0) \
-            + (labeler.llm_limit(cfg) if "llm" in modes else 0.0) + 0.5
+            + (labeler.llm_limit(cfg) if "llm" in modes else 0.0) + 0.5 + (0.0 if args.no_context else 0.6)   # the last: reading the selection after each edit
         events, shown = modes_mod.orchestrate(modes, jobs, display.show, limit_s=limit)
         if shown is None and not display.pasted:   # no listed mode had an answer: the plain URL guess is the last resort
             display.show("url", labeler.url_label(url, cfg) or "", first=True)
@@ -210,6 +211,7 @@ class Display:
         self.selected = False       # the label is currently selected (else the caret is right after it)
         self.label_chars = 0
         self.expected_selection = 0  # UTF-16 units the Accessibility selection should have if nothing has moved
+        self.label_start: int | None = None   # where the label begins (UTF-16 offset), when the app reports positions
 
     def show(self, mode: str, label: str, *, first: bool, final: bool = True) -> str:
         try:
@@ -251,17 +253,46 @@ class Display:
         if replaceable and args.no_context:
             replaceable = False   # --no-context promises not to look at the frontmost app or field, and the checks need that
         if replaceable and not self.dry:
-            try:
-                self.baseline = activity.last_input_time()
-                self.anchor = field_mod.read_selection()
-            except Exception:
-                traceback.print_exc(file=sys.stderr)
-                replaceable = False
-            else:
-                if self.anchor.length is not None and self.anchor.length != self.expected_selection:
-                    self.notes["not_replaceable"] = "the app reports a different selection than the label we meant to select"
-                    replaceable = False
+            replaceable = self._anchor()
         return CONTINUE if replaceable else DONE
+
+    def _anchor(self) -> bool:
+        """Right after the first paste: what does the app say about the selection? A failed read, another app in front, or a
+        selection other than the label we meant to select means no replacements at all. Apps that report no range are fine."""
+        try:
+            self.baseline = activity.last_input_time()
+            for attempt in range(2):   # Accessibility can lag a moment behind the keystrokes that just ran
+                sel = field_mod.read_selection()
+                if sel.ok and (self.bundle is None or sel.bundle_id == self.bundle) and (sel.length is None or sel.length == self.expected_selection):
+                    break
+                time.sleep(0.1)
+            else:
+                self.notes["not_replaceable"] = "could not confirm the selection after the paste (read failed, other app, or a different selection)"
+                return False
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            return False
+        self.anchor = sel
+        if sel.location is not None:
+            own = len(urls._escape_label(self.label).encode("utf-16-le")) // 2
+            self.label_start = sel.location if self.selected else sel.location - own
+        return True
+
+    def _expected_range(self) -> tuple[int, int] | None:
+        """(location, length) the selection should have now, or None when the app reports no positions."""
+        if self.label_start is None:
+            return None
+        own = len(urls._escape_label(self.label).encode("utf-16-le")) // 2
+        return (self.label_start, own) if self.selected else (self.label_start + own, 0)
+
+    def _precheck(self) -> bool:
+        if not self.current():
+            self.notes["dropped"] = "a newer hotkey press took over"
+        elif not activity.untouched_since(self.baseline):
+            self.notes["dropped"] = "a key or click happened since the last edit"
+        else:
+            return True
+        return False
 
     def _guard(self, mode: str) -> bool:
         """Is everything still exactly as we left it? Runs right before the keystrokes; any doubt (including a failed read)
@@ -272,9 +303,10 @@ class Display:
         if not self.current():
             return no("a newer hotkey press took over")
         sel = field_mod.read_selection()
-        if self.bundle and sel.bundle_id != self.bundle:
+        if not sel.ok or (self.bundle and sel.bundle_id != self.bundle):
             return no("the frontmost app changed or could not be read")
-        if self.anchor.length is not None and (sel.length is None or sel.location != self.anchor.location or sel.length != self.expected_selection):
+        expected = self._expected_range()
+        if self.anchor.length is not None and (expected is None or (sel.location, sel.length) != expected):
             return no("the selection is not where it was left")
         if not activity.untouched_since(self.baseline):
             return no("a key or click happened since the last edit")
@@ -284,17 +316,17 @@ class Display:
         cfg, tc = self.cfg, self.cfg["typing"]
         label = urls.clean_label(label)
         if label == self.label:
-            return CONTINUE   # nothing to change: do not touch the document for it
+            return SKIPPED    # nothing to change: do not touch the document for it
         if urls.parse_clipboard_url(label) is not None:
-            return CONTINUE   # many editors turn "paste a URL over selected text" into a link of their own
+            return SKIPPED    # many editors turn "paste a URL over selected text" into a link of their own
         m = urls.label_markup(label)
         countable = m.exact and 0 < m.chars <= typist.MAX_ARROWS
         if not countable and not final:
-            return CONTINUE   # it would end every later replacement; wait for a better one if one can still come
+            return SKIPPED    # it would end every later replacement; wait for a better one if one can still come
         plan = typist.plan_replace(m.text, m.exact, m.chars, old_selected=self.selected, old_len=self.label_chars,
                                    select_label=cfg["label"]["select_label"])
         if not self.dry:
-            ok = typist.replace_label(plan, guard=lambda: self._guard(mode), settle_ms=tc["paste_settle_ms"],
+            ok = typist.replace_label(plan, guard=lambda: self._guard(mode), precheck=self._precheck, settle_ms=tc["paste_settle_ms"],
                                       modifier_timeout_ms=tc["modifier_release_timeout_ms"],
                                       restore_text=self.clipboard if (tc["restore_clipboard"] and self.args.url is None) else None)
             if not ok:
