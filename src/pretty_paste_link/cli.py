@@ -73,7 +73,6 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--url", help="use this instead of the clipboard")
     ap.add_argument("--label", help="skip prediction and use this label")
     ap.add_argument("--no-embed", action="store_true", help="wrap the destination in <...> (Discord: no preview card)")
-    ap.add_argument("--embed", action="store_true", help="never wrap, even in an app configured for no-embed")
     ap.add_argument("--dry-run", action="store_true", help="print what would be pasted and typed; touch nothing")
     ap.add_argument("--no-context", action="store_true", help="don't read the frontmost app / text field")
     ap.add_argument("--no-fetch", action="store_true", help="don't fetch the page title")
@@ -249,7 +248,7 @@ class Display:
             timing["start_to_paste_ms"] = round((time.monotonic() - self.t0) * 1000)   # process start-up before this point is not counted
         self.bundle = ctx.bundle_id
         label = urls.clean_label(label)
-        suppress = args.no_embed or (not args.embed and ctx.bundle_id in cfg["discord"]["no_embed_bundle_ids"])
+        suppress = args.no_embed   # only the hotkey decides: the same press gives the same text in every app
         link = urls.build_link(label, self.url, suppress_embed=suppress)
         plan = typist.plan_for(link, select_label=cfg["label"]["select_label"] and bool(label))
         self.report = {"action": "paste-link", "text": link.text, "label": label, "label_source": mode, "guess": labeler.url_label(self.url, cfg),

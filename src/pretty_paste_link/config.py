@@ -45,11 +45,6 @@ DEFAULTS: dict = {
         "hop_out": False,          # a 2nd press shortly after jumps the caret past the link
         "hop_out_window_seconds": 30,
     },
-    "discord": {
-        # Frontmost-app bundle ids where the destination gets wrapped in <...> to suppress the embed card.
-        # (Browsers can't be detected this way: use the --no-embed hotkey variant for Discord-in-browser.)
-        "no_embed_bundle_ids": ["com.hnc.Discord"],
-    },
     "fetch": {
         "timeout_seconds": 1.0,   # page-title fetch; on timeout the URL guess is used
         "max_bytes": 262144,

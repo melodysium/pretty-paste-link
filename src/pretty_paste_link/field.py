@@ -124,7 +124,7 @@ def parse_output(out: str) -> FieldContext:
 def read_field(want_text: bool = True, timeout: float = 0.6) -> FieldContext:
     """Frontmost app's bundle id and, when want_text, the text around the caret.
 
-    The cheap bundle-id-only query is enough for url/title modes (Discord detection) and can't be slowed by a huge document:
+    The cheap bundle-id-only query is enough for url/title modes (it only checks that the app has not changed) and can't be slowed by a huge document:
     it uses `lsappinfo` first and System Events only when that has no answer.
     """
     if not want_text:
