@@ -59,6 +59,8 @@ def redact_url(url: str) -> str:
     is where tokens, magic-link ids and signed parameters live and where nothing a label needs is."""
     p = urlsplit(url)
     host = p.hostname or ""
+    if ":" in host:   # urlsplit strips the brackets from an IPv6 literal; put them back
+        host = f"[{host}]"
     if p.port:
         host += f":{p.port}"
     return urlunsplit((p.scheme, host, p.path, "", ""))
@@ -126,9 +128,10 @@ def sanitize(raw: str, max_len: int = 100) -> str | None:
 
 # --------------------------------------------------------------------------- providers
 
-def _run_shell(cmd: str, stdin: str | None, timeout: float) -> subprocess.CompletedProcess:
-    """shell=True with a timeout can hang on grandchildren holding the pipes; run in its own process group and kill it."""
-    proc = subprocess.Popen(cmd, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> subprocess.CompletedProcess:
+    """A child with a timeout can hang on grandchildren holding the pipes; run it in its own process group and kill the group.
+    `cmd` is a shell string (shell=True) or an argv list (shell=False)."""
+    proc = subprocess.Popen(cmd, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, start_new_session=True)
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
@@ -211,7 +214,7 @@ def claude_cli_argv(system: str, lc: dict) -> list[str]:
 
 
 def _claude_cli(system: str, user: str, lc: dict) -> str:
-    out = subprocess.run(claude_cli_argv(system, lc), input=user, capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    out = _run_shell(claude_cli_argv(system, lc), user, lc["timeout_seconds"], shell=False)
     if out.returncode != 0:
         raise RuntimeError((out.stderr or out.stdout).strip()[:200] or f"claude exited {out.returncode}")
     return out.stdout
@@ -219,8 +222,8 @@ def _claude_cli(system: str, user: str, lc: dict) -> str:
 
 def _apple(system: str, user: str, lc: dict) -> str:
     helper = ensure_apple_helper()
-    out = subprocess.run([str(helper)], input=json.dumps({"system": system, "user": user, "max_tokens": lc["max_tokens"], "temperature": lc["temperature"]}),
-                         capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    payload = json.dumps({"system": system, "user": user, "max_tokens": lc["max_tokens"], "temperature": lc["temperature"]})
+    out = _run_shell([str(helper)], payload, lc["timeout_seconds"], shell=False)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or f"apple-fm exited {out.returncode}")
     return out.stdout

@@ -5,15 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import config as config_mod
 from . import field as field_mod
-from . import fetch, llm, typist, urls
+from . import deadline, fetch, llm, typist, urls
 
 MODES = ("url", "title", "llm")
 
@@ -25,6 +25,26 @@ class Decision:
     guess: str = ""
     page_title: str | None = None
     notes: dict = field(default_factory=dict)
+
+
+# Socket timeouts do not cover DNS, trickled headers or a hung child, so each slow step also gets a hard wall-clock limit.
+FETCH_GRACE_S = 0.3
+LLM_GRACE_S = 0.5
+FIELD_LIMIT_S = 2.0
+
+
+def _bounded(fn, *args, timeout: float):
+    """call_with_deadline, with 'no answer' spelled None."""
+    got = deadline.call_with_deadline(fn, *args, timeout=timeout)
+    return None if got is deadline.TIMED_OUT else got
+
+
+def _bounded_safe(fn, args, limit):
+    try:
+        return _bounded(fn, *args, timeout=limit)
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        return None
 
 
 def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "", after: str = "",
@@ -39,7 +59,7 @@ def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "
 
     if page_title is None and fetch_enabled:
         t0 = time.monotonic()
-        page = fetch.fetch_page(url, cfg.data)
+        page = _bounded(fetch.fetch_page, url, cfg.data, timeout=cfg["fetch"]["timeout_seconds"] + FETCH_GRACE_S)
         page_title, page_author = (page.title, page.author) if page else (None, None)
         d.notes["fetch_ms"] = round((time.monotonic() - t0) * 1000)
     if page_title:
@@ -54,7 +74,9 @@ def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "
     req = llm.Request(url=url, heuristic=guess.label, page_title=page_title, page_author=page_author, before=before, after=after, app=app,
                       exclude_example_ids=exclude_example_ids)
     t0 = time.monotonic()
-    predicted = llm.predict(req, cfg)
+    predicted = _bounded(llm.predict, req, cfg, timeout=cfg["llm"]["timeout_seconds"] + LLM_GRACE_S)
+    if predicted is None and "llm_error" not in req.extras and time.monotonic() - t0 >= cfg["llm"]["timeout_seconds"]:
+        req.extras["llm_error"] = "deadline exceeded"
     d.notes["llm_ms"] = round((time.monotonic() - t0) * 1000)
     if "llm_error" in req.extras:
         d.notes["llm_error"] = req.extras["llm_error"]
@@ -144,13 +166,23 @@ def _run(args: argparse.Namespace) -> int:
 
     # Gather context concurrently: frontmost app + text around the caret (osascript), and the page title (network).
     need_label = args.label is None and not cfg["label"]["empty_label"]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        want_text = mode == "llm" and cfg["context"]["read_field_text"] and cfg["llm"]["send_field_text"]
-        f_field = None if args.no_context else pool.submit(field_mod.read_field, want_text)
-        f_title = pool.submit(fetch.fetch_page, url, cfg.data) if (need_label and mode != "url" and not args.no_fetch) else None
-        ctx = f_field.result() if f_field else field_mod.FieldContext()
-        page = f_title.result() if f_title else None
-        page_title, page_author = (page.title, page.author) if page else (None, None)
+    want_text = mode == "llm" and cfg["context"]["read_field_text"] and cfg["llm"]["send_field_text"]
+    results: dict[str, object] = {}
+    workers = []
+    if not args.no_context:
+        workers.append(("field", field_mod.read_field, (want_text,), FIELD_LIMIT_S))
+    if need_label and mode != "url" and not args.no_fetch:
+        workers.append(("page", fetch.fetch_page, (url, cfg.data), cfg["fetch"]["timeout_seconds"] + FETCH_GRACE_S))
+    threads = []
+    for name, fn, fargs, limit in workers:
+        th = threading.Thread(target=lambda n=name, f=fn, a=fargs, lim=limit: results.__setitem__(n, _bounded_safe(f, a, lim)), daemon=True)
+        th.start()
+        threads.append(th)
+    for th in threads:
+        th.join()
+    ctx = results.get("field") or field_mod.FieldContext()
+    page = results.get("page")
+    page_title, page_author = (page.title, page.author) if page else (None, None)
     if not cfg["context"]["read_field_text"]:
         ctx.before = ctx.after = ""
 
@@ -182,7 +214,7 @@ def _run(args: argparse.Namespace) -> int:
     try:  # bookkeeping after the paste has happened: failures here must not trigger a second paste
         if tc["hop_out"] and facts["arrows_sent"]:
             state_file.parent.mkdir(parents=True, exist_ok=True)
-            state_file.write_text(json.dumps({"url": url, "ts": time.time(), "tail": link.tail_len + (1 if plan.select_left else 0)}))
+            state_file.write_text(json.dumps({"url": url, "ts": time.time(), "tail": link.tail_len}))
         _log(cfg, json.dumps({**report, **facts}, ensure_ascii=False))
     except Exception:
         traceback.print_exc(file=sys.stderr)
