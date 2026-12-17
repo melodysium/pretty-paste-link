@@ -69,12 +69,13 @@ max_lines = 1000            # the oldest lines are dropped as new ones are appen
 [notify]
 # What to do about an error besides logging it (the log always gets it). Any of:
 #   "notification"  a macOS notification that takes no focus; click it (or pick "Show error log") to reveal the log, or pick "Show config".
-#                   Needs the helper app: run scripts/build-notify-helper.sh once and allow its notifications (System Settings >
-#                   Notifications > pretty-paste-notify). Without the helper it falls back to a plain banner, whose click opens
-#                   Script Editor (a script cannot change that). `pretty-paste --test-notify` shows what you have configured.
+#                   Needs the helper app: run scripts/build-notify-helper.sh once. The first notification makes macOS ask whether it may
+#                   notify (it asks once; after a "Don't Allow" only System Settings > Notifications > pretty-paste-notify can change it).
+#                   When it cannot be shown (not built, or not allowed) a dialog is shown instead, saying why, with buttons for the
+#                   log, this config and the notification settings. `pretty-paste --test-notify` shows what you have configured.
 #   "sound"         plays sound_file
-#   "dialog"        a window with "Show log", "Open config" and "OK" buttons that closes itself after dialog_seconds. It takes
-#                   keyboard focus, so it can swallow what you type next
+#   "dialog"        a window with "Show log", "Open config" (each only when that file exists) and "OK" buttons that closes itself
+#                   after dialog_seconds. It takes keyboard focus, so it can swallow what you type next
 #   "command"       runs `command` with the text in $PRETTY_PASTE_ERROR and the kind (model, crash, update) in $PRETTY_PASTE_ERROR_KIND
 #   "none"
 methods = ["notification"]

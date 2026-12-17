@@ -222,11 +222,18 @@ Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] 
 (after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. `notification` is a real macOS notification with actions: clicking it, or "Show error log", reveals the log in Finder; "Show config" opens the
 config file; "Dismiss" closes it. It takes no keyboard focus. `osascript` cannot do this (its banners belong to Script Editor, and clicking one opens
 that), so it is a small helper app, built once with `scripts/build-notify-helper.sh` from [helpers/notify.swift](helpers/notify.swift) into
-`<cache_dir>/pretty-paste-notify.app`; macOS asks once whether it may notify (System Settings → Notifications → pretty-paste-notify). Until it is built,
-`notification` falls back to the plain `osascript` banner (click opens Script Editor; the subtitle names the log). The actions show when you hover the
-banner, or always if you set that app's alert style to "Alerts". `dialog` is a window with "Show log", "Open config" and "OK" buttons. `pretty-paste --test-notify`
-runs your configured announcements once. Not verified: that the helper's actions work when it is started by Karabiner rather than by hand, and that its click handling works
-after it has exited (macOS is meant to start it again for the click).
+`<cache_dir>/pretty-paste-notify.app`. The actions show when you hover the banner, or always if you set that app's alert style to "Alerts".
+
+How macOS permission works here: the first time an app posts a notification, macOS shows its own "allow notifications?" question. It asks **once** per app
+and remembers the answer. After a "Don't Allow", asking again does nothing (the request just returns "denied"), and only System Settings →
+Notifications → pretty-paste-notify can change it, so retrying cannot nag you. When the notification cannot be shown (the helper is not built, or
+macOS says denied), a **dialog is shown instead**, whether or not `dialog` is in your methods (and only once if it is). It says what happened ("FYI: the
+notification could not be shown: ...") and, for a denial, has four buttons: OK, Show log, Open config and Notification settings (which opens
+System Settings at that app's page, or at Notifications in general if macOS does not know the app yet). AppleScript's own dialog stops at three buttons, so
+that one is drawn by the helper. "Show log" and "Open config" appear only when those files exist. If you answer macOS's very first question with "Don't Allow",
+that one error is only in the log; later ones get the dialog. `pretty-paste --test-notify` runs your configured announcements once. Not verified: that the helper's
+actions work when it is started by Karabiner rather than by hand, that its click handling works after it has exited (macOS is meant to start it again for the click),
+and that the System Settings link lands on the right page on every macOS version.
 
 The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste/stderr.log`. That path is written into the
 rule itself and does not follow `cache_dir`; it is the last resort for failures that happen before the config is read.

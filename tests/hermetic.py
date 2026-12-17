@@ -24,6 +24,8 @@ def _never_really_spawn(argv, env=None):
 
 
 notify._spawn = _never_really_spawn
+REAL_HELPER_SAYS = notify._helper_says
+notify._helper_says = lambda argv, timeout=3.0: "posted"   # never start a real helper (a test may only use a fake one it made itself)
 
 # Never read the developer's own config either (an explicit --config still wins, as it should).
 _empty = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)

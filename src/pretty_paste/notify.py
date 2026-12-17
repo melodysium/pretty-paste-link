@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import time
 import traceback
+from pathlib import Path
 
 from . import logfile
 
@@ -59,36 +61,105 @@ def _short_path(path) -> str:
     return "~" + p[len(home):] if p.startswith(home + "/") else p
 
 
+SETTINGS_HINT = "System Settings > Notifications > pretty-paste-notify > Allow Notifications"
+_detached: list = []
+HELPER_WAIT_S = 3.0   # how long the hotkey process waits to hear whether the helper could post (the paste is long done by then)
+
+
+def _helper_says(argv: list[str], timeout: float = HELPER_WAIT_S) -> str | None:
+    """Start the helper and return the first line it prints ("asking", "posted", "denied", "error: ..."), or None when it says
+    nothing within `timeout` (macOS may be waiting for the user to answer its permission question). The helper keeps running
+    detached, to catch a click on the notification."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    _detached.append(proc)   # it outlives this call on purpose; keeping the object avoids a "still running" warning when it is collected
+    ready, _, _ = select.select([proc.stdout], [], [], timeout)
+    try:
+        if not ready:
+            return None
+        line = proc.stdout.readline().decode("utf-8", errors="replace").strip()
+        return line or None
+    finally:
+        proc.stdout.close()   # the helper ignores a closed pipe; we need only its first line
+
+
+def _try_notification(cfg, message: str) -> str | None:
+    """Post the notification. None when it was posted (or macOS is asking the user for permission); otherwise the reason it
+    could not be shown, for the dialog that takes its place."""
+    helper = helper_path(cfg)
+    if not helper:
+        return "the notification helper is not built (run scripts/build-notify-helper.sh)"
+    argv = [str(helper), "--message", message, "--subtitle", f"Details: {_short_path(cfg.log_path)}"]
+    if cfg.log_path.is_file():
+        argv += ["--log", str(cfg.log_path)]
+    if config_file(cfg) and Path(config_file(cfg)).is_file():
+        argv += ["--config", str(config_file(cfg))]
+    try:
+        said = _helper_says(argv)
+    except Exception as e:
+        return f"the notification helper could not start ({type(e).__name__})"
+    if said == "denied":
+        return f"macOS has notifications turned off for pretty-paste-notify ({SETTINGS_HINT})"
+    if said and said.startswith("error"):
+        return f"the notification helper failed ({_one_line(said)})"
+    return None
+
+
+def _dialog(cfg, message: str, fyi: str | None = None) -> None:
+    """A window with buttons; it takes keyboard focus. `fyi` says why it replaces a notification."""
+    nc = cfg["notify"]
+    secs = max(1, int(nc["dialog_seconds"]))
+    log = cfg.log_path if cfg.log_path.is_file() else None
+    conf = Path(config_file(cfg)) if config_file(cfg) and Path(config_file(cfg)).is_file() else None
+    if fyi:
+        message = f"{message}\n\nFYI: the notification could not be shown: {fyi}. This dialog is shown instead."
+    helper = helper_path(cfg)
+    if fyi and helper and "turned off" in fyi:
+        # four buttons (OK, Show log, Open config, Notification settings): AppleScript's dialog stops at three, so the helper shows it
+        argv = [str(helper), "--alert", "--message", message, "--settings", "--wait", str(secs)]
+        if log:
+            argv += ["--log", str(log)]
+        if conf:
+            argv += ["--config", str(conf)]
+        _spawn(argv)
+        return
+    # "Show log" reveals the log in Finder and "Open config" opens the config file, when each exists (paths are arguments, quoted
+    # by AppleScript, never part of the script)
+    names = (["Show log"] if log else []) + (["Open config"] if conf else []) + ["OK"]
+    script = (f'set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {{{", ".join(chr(34) + n + chr(34) for n in names)}}} '
+              f'default button "OK" giving up after {secs}\nset b to button returned of r')
+    extra: list[str] = []
+    if log:
+        script += '\nif b is "Show log" then do shell script "open -R " & quoted form of (item 3 of argv)'
+        extra.append(str(log))
+    if conf:
+        script += f'\nif b is "Open config" then do shell script "open " & quoted form of (item {3 + len(extra)} of argv)'
+        extra.append(str(conf))
+    _spawn(_osascript(script, message, *extra))
+
+
 def _announce(cfg, kind: str, message: str) -> None:
     nc = cfg["notify"]
-    for method in nc["methods"]:
+    methods = list(nc["methods"])
+    fyi = None
+    if "notification" in methods:   # first, because when it cannot be shown the dialog takes its place (with the reason)
+        try:
+            fyi = _try_notification(cfg, message)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            fyi = "the notification could not be posted"
+    dialog_done = False
+    for method in methods:
         try:
             if method == "notification":
-                helper = helper_path(cfg)
-                if helper:   # a real notification with actions; a click shows the log
-                    argv = [str(helper), "--message", message, "--subtitle", f"Details: {_short_path(cfg.log_path)}", "--log", str(cfg.log_path)]
-                    if config_file(cfg):
-                        argv += ["--config", str(config_file(cfg))]
-                    _spawn(argv)
-                else:
-                    # Without the helper the banner belongs to osascript, so macOS opens Script Editor if it is clicked or its "Show"
-                    # is pressed, and nothing a script can say changes that. The subtitle says where the details are instead.
-                    _spawn(_osascript("display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
-                                      message, f"Details: {_short_path(cfg.log_path)}"))
+                if fyi and "dialog" not in methods:
+                    _dialog(cfg, message, fyi)
+                    dialog_done = True
             elif method == "sound":
                 _spawn(["afplay", os.path.expanduser(nc["sound_file"])])
             elif method == "dialog":
-                secs = max(1, int(nc["dialog_seconds"]))
-                # "Show log" reveals the log file in Finder, "Open config" opens the config file (paths are arguments, quoted by
-                # AppleScript, never part of the script)
-                conf = config_file(cfg)
-                buttons = '{"Show log", "Open config", "OK"}' if conf else '{"Show log", "OK"}'
-                script = (f'set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {buttons} default button "OK" giving up after {secs}\n'
-                          'set b to button returned of r\n'
-                          'if b is "Show log" then do shell script "open -R " & quoted form of (item 3 of argv)')
-                if conf:
-                    script += '\nif b is "Open config" then do shell script "open " & quoted form of (item 4 of argv)'
-                _spawn(_osascript(script, message, str(cfg.log_path), *([str(conf)] if conf else [])))
+                if not dialog_done:
+                    _dialog(cfg, message, fyi)
+                    dialog_done = True
             elif method == "command":
                 if nc["command"]:
                     _spawn(["/bin/sh", "-c", nc["command"]], env={**os.environ, "PRETTY_PASTE_ERROR": message, "PRETTY_PASTE_ERROR_KIND": kind})

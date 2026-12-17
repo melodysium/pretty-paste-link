@@ -12,6 +12,8 @@ from unittest import mock
 from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
 from pretty_paste import cli, config, field, logfile, notify
 
+real_helper_says = hermetic.REAL_HELPER_SAYS   # the unpatched function (hermetic.py replaces the attribute)
+
 
 def cfg_in(td, **sections):
     cfg = config.defaults()
@@ -195,10 +197,20 @@ class Announcements(unittest.TestCase):
         p = mock.patch.object(notify, "_spawn", side_effect=lambda argv, env=None: self.spawned.append((argv, env)))
         p.start()
         self.addCleanup(p.stop)
+        self.says, self.helper_calls = "posted", []
+        q = mock.patch.object(notify, "_helper_says", side_effect=lambda argv, timeout=3.0: self.helper_calls.append(argv) or self.says)
+        q.start()
+        self.addCleanup(q.stop)
 
-    def test_banner_passes_the_text_as_an_argument_not_inside_the_script(self):
+    def build_helper(self, td):
+        exe = Path(td) / notify.HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("")
+        return exe
+
+    def test_dialog_passes_the_text_as_an_argument_not_inside_the_script(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            cfg = cfg_in(td, notify={"methods": ["dialog"]})
             nasty = 'x" & (do shell script "touch /tmp/pwned") & "'
             notify.report_error(cfg, "model", nasty)
         (argv, _), = self.spawned
@@ -208,14 +220,14 @@ class Announcements(unittest.TestCase):
 
     def test_every_error_is_logged_and_each_method_runs(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, log={"enabled": False}, notify={"methods": ["notification", "sound", "dialog", "command", "none"],
+            cfg = cfg_in(td, log={"enabled": False}, notify={"methods": ["sound", "dialog", "command", "none"],
                                                               "command": "echo hi", "dialog_seconds": 7})
             notify.report_error(cfg, "crash", "boom")
             kinds = [a[0] if a[0] != "/bin/sh" else "command" for a, _ in self.spawned]
-            self.assertEqual(kinds, ["osascript", "afplay", "osascript", "command"])
-            self.assertIn("giving up after 7", " ".join(self.spawned[2][0]))
-            self.assertEqual(self.spawned[3][1]["PRETTY_PASTE_ERROR"], "boom")
-            self.assertEqual(self.spawned[3][1]["PRETTY_PASTE_ERROR_KIND"], "crash")
+            self.assertEqual(kinds, ["afplay", "osascript", "command"])
+            self.assertIn("giving up after 7", " ".join(self.spawned[1][0]))
+            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_ERROR"], "boom")
+            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_ERROR_KIND"], "crash")
             record = json.loads(cfg.log_path.read_text().split(" ", 1)[1])
             self.assertEqual(record, {"error": "crash", "message": "boom"})
 
@@ -266,22 +278,121 @@ class Announcements(unittest.TestCase):
         self.assertEqual(with_conf[-1], str(conf))             # a path is data, not script text
         self.assertNotIn(str(conf), text)
         self.assertNotIn("Open config", " ".join(no_conf))
+        self.assertIn('"Show log"', text)
 
-    def test_the_notification_uses_the_helper_when_it_is_built_and_osascript_otherwise(self):
+    def test_the_notification_goes_to_the_helper_when_it_is_built(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"]})
             cfg.path = Path(td) / "config.toml"
-            notify.report_error(cfg, "crash", "no helper")
-            exe = Path(td) / notify.HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
-            exe.parent.mkdir(parents=True)
-            exe.write_text("")
-            notify.report_error(cfg, "crash", "with helper")
-        plain, helper = (a for a, _ in self.spawned)
-        self.assertEqual(plain[0], "osascript")
+            cfg.path.write_text("")
+            exe = self.build_helper(td)
+            notify.report_error(cfg, "crash", "with helper")   # the log exists by now: errors are logged first
+        helper, = self.helper_calls
         self.assertEqual(helper[0], str(exe))
         self.assertEqual(helper[helper.index("--message") + 1], "with helper")
         self.assertEqual(helper[helper.index("--log") + 1], str(cfg.log_path))
         self.assertEqual(helper[helper.index("--config") + 1], str(cfg.path))
+        self.assertEqual(self.spawned, [])   # posted: nothing else to show
+
+    def test_buttons_only_point_at_files_that_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["dialog"]})
+            cfg.path = Path(td) / "missing.toml"
+            notify._announce(cfg, "crash", "no log yet")           # _announce alone does not write the log
+            cfg.log_path.write_text("x\n")
+            notify._announce(cfg, "crash", "log now")
+            exe = self.build_helper(td)
+            cfg.data["notify"]["methods"] = ["notification"]
+            cfg.log_path.unlink()
+            notify._announce(cfg, "crash", "helper, no log")
+        none, log_only = (" ".join(a[:a.index("--")]) for a, _ in self.spawned)
+        self.assertNotIn("Show log", none)
+        self.assertNotIn("Open config", none)
+        self.assertIn("Show log", log_only)
+        self.assertNotIn("Open config", log_only)
+        self.assertNotIn("--log", self.helper_calls[0])          # a notification action would reveal nothing
+        self.assertNotIn("--config", self.helper_calls[0])
+
+    def test_a_denied_notification_falls_back_to_a_four_button_dialog_that_explains_itself(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"], "dialog_seconds": 9})
+            cfg.path = Path(td) / "config.toml"
+            cfg.path.write_text("")
+            exe = self.build_helper(td)
+            self.says = "denied"
+            notify.report_error(cfg, "model", "Model call failed: auth")
+        alert, = (a for a, _ in self.spawned)
+        self.assertEqual(alert[0], str(exe))
+        self.assertIn("--alert", alert)
+        self.assertIn("--settings", alert)                       # the fourth button
+        self.assertIn("--log", alert)
+        self.assertIn("--config", alert)
+        self.assertEqual(alert[alert.index("--wait") + 1], "9")
+        text = alert[alert.index("--message") + 1]
+        self.assertIn("Model call failed: auth", text)
+        self.assertIn("FYI", text)
+        self.assertIn("turned off", text)
+        self.assertIn("Notifications > pretty-paste-notify", text)   # where to fix it
+
+    def test_a_missing_helper_falls_back_to_a_plain_dialog_that_says_to_build_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            notify.report_error(cfg, "crash", "boom")
+        dialog, = (a for a, _ in self.spawned)
+        self.assertEqual(dialog[0], "osascript")
+        text = dialog[dialog.index("--") + 1]
+        self.assertIn("build-notify-helper.sh", text)
+        self.assertIn("FYI", text)
+        self.assertEqual(self.helper_calls, [])
+
+    def test_a_posted_or_pending_notification_needs_no_dialog(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            self.build_helper(td)
+            for says in ("posted", "asking", None):               # None: still waiting for the user's answer to macOS's question
+                self.says = says
+                notify.report_error(cfg, "crash", f"boom {says}")
+        self.assertEqual(self.spawned, [])
+
+    def test_a_helper_error_or_crash_also_falls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            self.build_helper(td)
+            self.says = "error: no bundle"
+            notify.report_error(cfg, "crash", "one")
+            with mock.patch.object(notify, "_helper_says", side_effect=OSError("exec format error")):
+                notify.report_error(cfg, "crash", "two")
+        self.assertEqual(len(self.spawned), 2)
+        self.assertIn("helper failed", self.spawned[0][0][self.spawned[0][0].index("--") + 1])
+        self.assertIn("could not start", self.spawned[1][0][self.spawned[1][0].index("--") + 1])
+
+    def test_a_configured_dialog_and_a_failed_notification_show_one_dialog(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["dialog", "notification"]})
+            self.build_helper(td)
+            self.says = "denied"
+            notify.report_error(cfg, "crash", "boom")
+        self.assertEqual(len(self.spawned), 1)
+        self.assertIn("FYI", " ".join(self.spawned[0][0]))
+
+    def test_the_helper_protocol_with_a_real_process(self):
+        def reap():   # the fake helpers sleep on purpose: stop them
+            for proc in notify._detached:
+                proc.kill()
+                proc.wait()
+            notify._detached.clear()
+        self.addCleanup(reap)
+        with tempfile.TemporaryDirectory() as td:
+            say = Path(td) / "say.sh"
+            say.write_text("#!/bin/sh\necho denied\nsleep 5\n")
+            slow = Path(td) / "slow.sh"
+            slow.write_text("#!/bin/sh\nsleep 5\n")
+            os.chmod(say, 0o755)
+            os.chmod(slow, 0o755)
+            t = __import__("time").monotonic()
+            self.assertEqual(real_helper_says([str(say)], timeout=2.0), "denied")
+            self.assertIsNone(real_helper_says([str(slow)], timeout=0.3))
+            self.assertLess(__import__("time").monotonic() - t, 2.5)   # neither waited for the helper to exit
 
     def test_test_notify_announces_without_logging_or_running_anything_else(self):
         with tempfile.TemporaryDirectory() as td:
@@ -299,18 +410,6 @@ class Announcements(unittest.TestCase):
                 notify.report_error(cfg, "model", "Model call failed: auth", now=t)
         self.assertEqual(len(self.spawned), 3)
 
-    def test_the_banner_names_the_log_and_the_dialog_can_reveal_it(self):
-        with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, notify={"methods": ["notification", "dialog"]})
-            notify.report_error(cfg, "crash", "boom")
-        banner, dialog = (a for a, _ in self.spawned)
-        self.assertIn("subtitle", " ".join(banner))
-        self.assertEqual(banner[-1], notify._short_path(cfg.log_path).join(["Details: ", ""]))
-        self.assertIn('"Show log"', " ".join(dialog))
-        self.assertIn("open -R", " ".join(dialog))
-        self.assertEqual(dialog[-1], str(cfg.log_path))   # data, not script text
-        self.assertNotIn(str(cfg.log_path), " ".join(dialog[:dialog.index("--")]))
-
     def test_numbers_do_not_defeat_the_de_duplication(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"], "repeat_after_minutes": 30})
@@ -327,15 +426,17 @@ class Announcements(unittest.TestCase):
 
     def test_nul_bytes_cannot_stop_the_banner(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            cfg = cfg_in(td, notify={"methods": ["dialog"]})
             notify.report_error(cfg, "crash", "a\x00b")
-        self.assertEqual(self.spawned[0][0][-3], "ab")
+        argv = self.spawned[0][0]
+        self.assertEqual(argv[argv.index("--") + 1], "ab")
 
     def test_long_messages_are_cut_to_one_short_line(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            cfg = cfg_in(td, notify={"methods": ["dialog"]})
             notify.report_error(cfg, "crash", "line one\n" + "x" * 1000)
-        text = self.spawned[0][0][-3]
+        argv = self.spawned[0][0]
+        text = argv[argv.index("--") + 1]
         self.assertNotIn("\n", text)
         self.assertLessEqual(len(text), notify.MAX_CHARS)
 
