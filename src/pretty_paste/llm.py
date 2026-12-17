@@ -1,0 +1,221 @@
+"""Predict a display label with a model. Provider-agnostic; every setting comes from config.
+
+Providers
+  claude_cli         the `claude` CLI in print mode: uses your own Claude Code login, no API key to manage
+  anthropic          Messages API (needs a key: env var or key command)
+  openai_compatible  /chat/completions on any base_url: OpenAI, Ollama, LM Studio, llama.cpp, gateways
+  command            any shell command: JSON request on stdin, label on stdout (wire up anything)
+  apple              on-device Apple Foundation Models via helpers/apple-fm.swift (no network, no key)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .config import REPO_ROOT, Config
+
+PLACEHOLDER = "{{examples}}"
+
+# Curated default few-shot ids from examples/examples.jsonl: chosen for variety of *decisions*
+# (what to leave out, when to use a demonstrative, slug vs title), not for volume.
+DEFAULT_SHOT_IDS = [
+    "anthropic-good-guys", "spotify-album", "spotify-track-2", "xkcd", "zyri-letter", "vrm",
+    "fuck-stallman", "humans-need-not-apply", "asahi-luks", "genius-lyrics", "this-song",
+    "mememe-arrangement", "outer-wilds-bonk", "a-meme",
+]
+
+
+@dataclass
+class Request:
+    url: str
+    heuristic: str = ""
+    page_title: str | None = None
+    page_author: str | None = None
+    before: str = ""
+    after: str = ""
+    app: str | None = None
+    exclude_example_ids: frozenset = frozenset()   # eval only: keep an example out of its own prompt
+    extras: dict = field(default_factory=dict)
+
+
+def _clip(text: str, n: int, *, keep_end: bool) -> str:
+    if len(text) <= n:
+        return text
+    return ("…" + text[-n:]) if keep_end else (text[:n] + "…")
+
+
+def format_request(req: Request, *, with_title: bool = True, with_field: bool = True, side_chars: int = 400) -> str:
+    lines = [f"URL: {req.url}"]
+    if with_title and req.page_title:
+        lines.append(f"Page title: {req.page_title}")
+        if req.page_author:
+            lines.append(f"Page author or channel: {req.page_author}")
+    if req.heuristic:
+        lines.append(f"Plain URL-based guess: {req.heuristic}")
+    if with_field:
+        lines.append(f"Text before the link: {json.dumps(_clip(req.before, side_chars, keep_end=True), ensure_ascii=False)}")
+        lines.append(f"Text after the link: {json.dumps(_clip(req.after, side_chars, keep_end=False), ensure_ascii=False)}")
+    return "\n".join(lines)
+
+
+def format_example(ex: dict, side_chars: int = 160) -> str:
+    req = Request(url=ex["url"], page_title=ex.get("page_title"), page_author=ex.get("page_author"), before=ex.get("before", ""), after=ex.get("after", ""))
+    return f"<example>\n{format_request(req, side_chars=side_chars)}\nLabel: {ex['label']}\n</example>"
+
+
+def load_examples(path: Path, ids: list[str] | None, limit: int, exclude: frozenset = frozenset()) -> list[dict]:
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [r for r in rows if r.get("url")]
+    by_id = {r["id"]: r for r in rows}
+    chosen = [by_id[i] for i in (ids or DEFAULT_SHOT_IDS) if i in by_id and i not in exclude] or [r for r in rows if r["id"] not in exclude]
+    return chosen[:limit]
+
+
+def build_system_prompt(cfg: Config, exclude: frozenset = frozenset()) -> str:
+    lc = cfg["llm"]
+    pf = cfg.resolve_file(lc["system_prompt_file"])
+    if pf is None:
+        raise FileNotFoundError(f"system prompt file not found: {lc['system_prompt_file']}")
+    prompt = pf.read_text()
+    if PLACEHOLDER in prompt:
+        ef = cfg.resolve_file(lc["examples_file"]) or (REPO_ROOT / "examples" / "examples.jsonl")
+        shots = ""
+        if ef.is_file():
+            shots = "\n\n".join(format_example(e) for e in load_examples(ef, lc.get("example_ids"), lc["max_examples"], exclude))
+        prompt = prompt.replace(PLACEHOLDER, shots)
+    return prompt.strip()
+
+
+def sanitize(raw: str, max_len: int = 100) -> str | None:
+    """Models sometimes wrap or label their answer; reduce it to bare display text."""
+    if not raw:
+        return None
+    text = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+    text = re.sub(r"^(label|display text)\s*:\s*", "", text, flags=re.IGNORECASE)
+    m = re.fullmatch(r"\[(.*)\]\(.*\)", text)  # model returned a whole link
+    if m:
+        text = m.group(1)
+    text = text.strip().strip("`").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    text = " ".join(text.split())
+    if not text or text.upper() in {"NONE", "N/A", "UNKNOWN"}:
+        return None
+    return text[:max_len]
+
+
+# --------------------------------------------------------------------------- providers
+
+def _api_key(lc: dict) -> str | None:
+    if lc.get("api_key_command"):
+        try:
+            out = subprocess.run(lc["api_key_command"], shell=True, capture_output=True, text=True, timeout=3)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except Exception:
+            pass
+    return os.environ.get(lc.get("api_key_env", "")) or None
+
+
+def _post_json(url: str, headers: dict, body: dict, timeout: float) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def _anthropic(system: str, user: str, lc: dict) -> str:
+    key = _api_key(lc)
+    if not key:
+        raise RuntimeError("no Anthropic API key (set api_key_env or api_key_command)")
+    data = _post_json(
+        lc.get("base_url") or "https://api.anthropic.com/v1/messages",
+        {"x-api-key": key, "anthropic-version": "2023-06-01"},
+        {"model": lc["model"], "max_tokens": lc["max_tokens"], "temperature": lc["temperature"],
+         "system": system, "messages": [{"role": "user", "content": user}]},
+        lc["timeout_seconds"],
+    )
+    return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+
+
+def _openai_compatible(system: str, user: str, lc: dict) -> str:
+    base = (lc.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+    key = _api_key(lc)
+    headers = {"authorization": f"Bearer {key}"} if key else {}
+    data = _post_json(
+        f"{base}/chat/completions", headers,
+        {"model": lc["model"], "max_tokens": lc["max_tokens"], "temperature": lc["temperature"],
+         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]},
+        lc["timeout_seconds"],
+    )
+    return data["choices"][0]["message"]["content"]
+
+
+def _command(system: str, user: str, lc: dict) -> str:
+    if not lc.get("command"):
+        raise RuntimeError("provider=command needs llm.command")
+    out = subprocess.run(lc["command"], shell=True, input=json.dumps({"system": system, "user": user, "model": lc["model"]}),
+                         capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f"command exited {out.returncode}")
+    return out.stdout
+
+
+def claude_cli_argv(system: str, lc: dict) -> list[str]:
+    """Headless, tool-less, settings-less `claude -p`: it only has to turn text into a label."""
+    return [lc.get("claude_command") or "claude", "-p", "--model", lc["model"], "--no-session-persistence",
+            "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+            "--system-prompt", system]
+
+
+def _claude_cli(system: str, user: str, lc: dict) -> str:
+    out = subprocess.run(claude_cli_argv(system, lc), input=user, capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or out.stdout).strip()[:200] or f"claude exited {out.returncode}")
+    return out.stdout
+
+
+def _apple(system: str, user: str, lc: dict) -> str:
+    helper = ensure_apple_helper()
+    out = subprocess.run([str(helper)], input=json.dumps({"system": system, "user": user, "max_tokens": lc["max_tokens"], "temperature": lc["temperature"]}),
+                         capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f"apple-fm exited {out.returncode}")
+    return out.stdout
+
+
+def ensure_apple_helper() -> Path:
+    """Compile helpers/apple-fm.swift once into the cache; reuse until the source changes."""
+    src = REPO_ROOT / "helpers" / "apple-fm.swift"
+    exe = Path("~/.cache/pretty-paste/apple-fm").expanduser()
+    if exe.is_file() and exe.stat().st_mtime >= src.stat().st_mtime:
+        return exe
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["swiftc", "-O", "-o", str(exe), str(src)], check=True, capture_output=True, timeout=240)
+    return exe
+
+
+PROVIDERS = {"claude_cli": _claude_cli, "anthropic": _anthropic, "openai_compatible": _openai_compatible, "command": _command, "apple": _apple}
+
+
+def predict(req: Request, cfg: Config) -> str | None:
+    """Return a label, or None on any failure (caller falls back). Never raises."""
+    lc = cfg["llm"]
+    try:
+        system = build_system_prompt(cfg, req.exclude_example_ids)
+        user = format_request(
+            req,
+            with_title=lc["send_page_title"],
+            with_field=lc["send_field_text"],
+            side_chars=cfg["context"]["max_chars_each_side"],
+        )
+        raw = PROVIDERS[lc["provider"]](system, user, lc)
+        return sanitize(raw)
+    except Exception as e:  # network, timeout, auth, bad config: all degrade to the fallback label
+        req.extras["llm_error"] = f"{type(e).__name__}: {e}"
+        return None
