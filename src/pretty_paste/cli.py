@@ -77,6 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--dry-run", action="store_true", help="print what would be pasted and typed; touch nothing")
     ap.add_argument("--no-context", action="store_true", help="don't read the frontmost app / text field")
     ap.add_argument("--no-fetch", action="store_true", help="don't fetch the page title")
+    ap.add_argument("--test-notify", action="store_true", help="show the configured error announcements once, then exit (touches nothing else)")
     return ap
 
 
@@ -87,6 +88,9 @@ def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
     abandoned job thread cannot leave a model call behind.
     """
     args = build_parser().parse_args(argv)
+    if args.test_notify:
+        notify.announce_test(config_mod.load(args.config))
+        return 0
     llm.reopen()
     try:
         return _run(args)

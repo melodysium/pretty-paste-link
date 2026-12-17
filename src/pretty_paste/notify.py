@@ -39,6 +39,20 @@ def _osascript(statement: str, message: str, *extra: str) -> list[str]:
     return ["osascript", "-e", "on run argv", "-e", statement, "-e", "end run", "--", message, TITLE, *extra]
 
 
+HELPER_NAME = "pretty-paste-notify.app"
+
+
+def helper_path(cfg):
+    """The compiled notification helper (scripts/build-notify-helper.sh), or None when it has not been built."""
+    exe = cfg.cache_dir / HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
+    return exe if exe.is_file() else None
+
+
+def config_file(cfg):
+    """The config file in use (the checked-in one when there is no other), or None."""
+    return cfg.path
+
+
 def _short_path(path) -> str:
     home = str(os.path.expanduser("~"))
     p = str(path)
@@ -50,18 +64,31 @@ def _announce(cfg, kind: str, message: str) -> None:
     for method in nc["methods"]:
         try:
             if method == "notification":
-                # The banner belongs to osascript, so macOS opens Script Editor if it is clicked or its "Show" is pressed, and
-                # nothing a script can say changes that. The subtitle says where the details are instead.
-                _spawn(_osascript("display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
-                                  message, f"Details: {_short_path(cfg.log_path)}"))
+                helper = helper_path(cfg)
+                if helper:   # a real notification with actions; a click shows the log
+                    argv = [str(helper), "--message", message, "--subtitle", f"Details: {_short_path(cfg.log_path)}", "--log", str(cfg.log_path)]
+                    if config_file(cfg):
+                        argv += ["--config", str(config_file(cfg))]
+                    _spawn(argv)
+                else:
+                    # Without the helper the banner belongs to osascript, so macOS opens Script Editor if it is clicked or its "Show"
+                    # is pressed, and nothing a script can say changes that. The subtitle says where the details are instead.
+                    _spawn(_osascript("display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
+                                      message, f"Details: {_short_path(cfg.log_path)}"))
             elif method == "sound":
                 _spawn(["afplay", os.path.expanduser(nc["sound_file"])])
             elif method == "dialog":
                 secs = max(1, int(nc["dialog_seconds"]))
-                # "Show log" reveals the log file in Finder (the path is an argument, quoted by AppleScript, never part of the script)
-                _spawn(_osascript(f'set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {{"Show log", "OK"}} default button "OK" giving up after {secs}\n'
-                                  'if button returned of r is "Show log" then do shell script "open -R " & quoted form of (item 3 of argv)',
-                                  message, str(cfg.log_path)))
+                # "Show log" reveals the log file in Finder, "Open config" opens the config file (paths are arguments, quoted by
+                # AppleScript, never part of the script)
+                conf = config_file(cfg)
+                buttons = '{"Show log", "Open config", "OK"}' if conf else '{"Show log", "OK"}'
+                script = (f'set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {buttons} default button "OK" giving up after {secs}\n'
+                          'set b to button returned of r\n'
+                          'if b is "Show log" then do shell script "open -R " & quoted form of (item 3 of argv)')
+                if conf:
+                    script += '\nif b is "Open config" then do shell script "open " & quoted form of (item 4 of argv)'
+                _spawn(_osascript(script, message, str(cfg.log_path), *([str(conf)] if conf else [])))
             elif method == "command":
                 if nc["command"]:
                     _spawn(["/bin/sh", "-c", nc["command"]], env={**os.environ, "PRETTY_PASTE_ERROR": message, "PRETTY_PASTE_ERROR_KIND": kind})
@@ -90,6 +117,11 @@ def _due(cfg, key: str, now: float) -> bool:
         except OSError:
             traceback.print_exc(file=sys.stderr)
     return due
+
+
+def announce_test(cfg) -> None:
+    """`pretty-paste --test-notify`: run the configured announcements once, without logging or de-duplication."""
+    _announce(cfg, "test", "This is a test of pretty-paste's error announcements.")
 
 
 def report_error(cfg, kind: str, message: str, *, now: float | None = None) -> None:

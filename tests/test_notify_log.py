@@ -251,6 +251,47 @@ class Announcements(unittest.TestCase):
             with mock.patch("sys.stderr", new_callable=io.StringIO):
                 notify.report_error(unwritable, "model", "x")   # must not raise
 
+    def test_the_dialog_offers_the_config_file_too(self):
+        with tempfile.TemporaryDirectory() as td:
+            conf = Path(td) / "config.toml"
+            conf.write_text("")
+            cfg = cfg_in(td, notify={"methods": ["dialog"]})
+            cfg.path = conf
+            notify.report_error(cfg, "crash", "boom")
+            without = cfg_in(td, notify={"methods": ["dialog"]})
+            notify.report_error(without, "crash", "boom again")
+        with_conf, no_conf = (a for a, _ in self.spawned)
+        text = " ".join(with_conf[:with_conf.index("--")])
+        self.assertIn('"Open config"', text)
+        self.assertEqual(with_conf[-1], str(conf))             # a path is data, not script text
+        self.assertNotIn(str(conf), text)
+        self.assertNotIn("Open config", " ".join(no_conf))
+
+    def test_the_notification_uses_the_helper_when_it_is_built_and_osascript_otherwise(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            cfg.path = Path(td) / "config.toml"
+            notify.report_error(cfg, "crash", "no helper")
+            exe = Path(td) / notify.HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("")
+            notify.report_error(cfg, "crash", "with helper")
+        plain, helper = (a for a, _ in self.spawned)
+        self.assertEqual(plain[0], "osascript")
+        self.assertEqual(helper[0], str(exe))
+        self.assertEqual(helper[helper.index("--message") + 1], "with helper")
+        self.assertEqual(helper[helper.index("--log") + 1], str(cfg.log_path))
+        self.assertEqual(helper[helper.index("--config") + 1], str(cfg.path))
+
+    def test_test_notify_announces_without_logging_or_running_anything_else(self):
+        with tempfile.TemporaryDirectory() as td:
+            with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+                f.write(f'cache_dir = "{td}"\n[notify]\nmethods = ["sound"]\n')
+            self.addCleanup(os.unlink, f.name)
+            self.assertEqual(cli.main(["--test-notify", "--config", f.name]), 0)
+            self.assertFalse((Path(td) / "pretty-paste.log").exists())
+        self.assertEqual(self.spawned[0][0][0], "afplay")
+
     def test_the_default_announces_every_time(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"]})

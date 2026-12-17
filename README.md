@@ -219,10 +219,14 @@ Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] 
 `sound`, `dialog` (a window that takes keyboard focus: it can swallow what you type next, so it is not the default), `command`
 (your own program, with the text in `$PRETTY_PASTE_ERROR`) or `none`. The same error is announced at most once per
 `repeat_after_minutes` (0 by default: every time; set it to 30 to get one banner per half hour for the same error). Announced: a failed model call, a crash
-(after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. Banners come from
-`osascript`: clicking one, or its "Show" button, opens Script Editor (a script cannot change that), so the banner's subtitle names the log
-file instead, and the `dialog` method has a "Show log" button that reveals it in Finder. macOS may refuse to show notifications from whatever program Karabiner starts: if you never see one, check
-System Settings → Notifications, or use `sound` or `command`.
+(after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. `notification` is a real macOS notification with actions: clicking it, or "Show error log", reveals the log in Finder; "Show config" opens the
+config file; "Dismiss" closes it. It takes no keyboard focus. `osascript` cannot do this (its banners belong to Script Editor, and clicking one opens
+that), so it is a small helper app, built once with `scripts/build-notify-helper.sh` from [helpers/notify.swift](helpers/notify.swift) into
+`<cache_dir>/pretty-paste-notify.app`; macOS asks once whether it may notify (System Settings → Notifications → pretty-paste-notify). Until it is built,
+`notification` falls back to the plain `osascript` banner (click opens Script Editor; the subtitle names the log). The actions show when you hover the
+banner, or always if you set that app's alert style to "Alerts". `dialog` is a window with "Show log", "Open config" and "OK" buttons. `pretty-paste --test-notify`
+runs your configured announcements once. Not verified: that the helper's actions work when it is started by Karabiner rather than by hand, and that its click handling works
+after it has exited (macOS is meant to start it again for the click).
 
 The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste/stderr.log`. That path is written into the
 rule itself and does not follow `cache_dir`; it is the last resort for failures that happen before the config is read.
@@ -291,6 +295,7 @@ src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdo
                             modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
 config/                     config.toml, system-prompt.md
 helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste/apple-fm)
+helpers/notify.swift        notification-with-actions helper app, built by scripts/build-notify-helper.sh (~/.cache/pretty-paste/pretty-paste-notify.app)
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
 examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
 scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
