@@ -1,0 +1,130 @@
+"""The `mode` setting: an ordered, comma-separated list of label sources that all run at once.
+
+    mode = "llm, title, url"
+
+The list is a priority order. Every listed mode starts immediately; the label on screen is always the answer of the
+earliest listed mode that has arrived so far, so a later (usually faster) mode shows first and is replaced when an
+earlier one arrives. See `orchestrate`.
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+MODES = ("url", "title", "llm")
+
+# Fully local and fully programmatic: answers instantly and always, so a mode listed after it could never be shown.
+INSTANT = ("url",)
+
+
+def parse_modes(value) -> list[str]:
+    """Accept "llm, title, url" or ["llm", "title", "url"]; reject anything that could not behave sensibly."""
+    if isinstance(value, str):
+        parts = [p.strip().lower() for p in value.split(",")]
+    elif isinstance(value, (list, tuple)):
+        parts = [str(p).strip().lower() for p in value]
+    else:
+        raise ValueError(f"mode must be a string or a list, not {type(value).__name__}")
+    if not parts or any(p == "" for p in parts):
+        raise ValueError(f"mode {value!r} has an empty entry; expected a comma-separated list of {', '.join(MODES)}")
+    for p in parts:
+        if p not in MODES:
+            raise ValueError(f"unknown mode {p!r} in {value!r}; valid modes are {', '.join(MODES)}")
+    seen = set()
+    for p in parts:
+        if p in seen:
+            raise ValueError(f"mode {p!r} appears more than once in {value!r}")
+        seen.add(p)
+    for i, p in enumerate(parts[:-1]):
+        if p in INSTANT:
+            raise ValueError(
+                f"{parts[i + 1]!r} comes after {p!r} in {value!r}, but {p!r} answers instantly and offline, "
+                f"so nothing listed after it could ever be shown; put {p!r} last")
+    return parts
+
+
+@dataclass
+class Event:
+    mode: str
+    label: str
+    at_ms: int
+    action: str        # "paste" (first label), "replace" (a better label took over), "dropped" (could not be applied)
+    detail: str = ""
+
+
+# What `show` answers: keep waiting for better labels, stop because nothing more can be applied, or the label was
+# not applied (the user touched something) and everything after it is moot too.
+CONTINUE, DONE, DROPPED = "continue", "done", "dropped"
+
+
+def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
+                show: Callable[..., str], *, limit_s: float, clock=time.monotonic) -> tuple[list[Event], str | None]:
+    """Run every job on its own daemon thread and show labels as they arrive, best listed mode winning.
+
+    jobs[mode]() returns a label or None (no answer: failed, timed out, or nothing to say). `show(mode, label, first=bool)`
+    puts a label on screen and answers CONTINUE, DONE or DROPPED. Returns the events and the mode currently shown (None when
+    nothing arrived: the caller then shows its own last-resort label). Stops as soon as no pending mode could beat the one
+    shown, when `show` says so, or at `limit_s`; threads still running at that point are abandoned (they are daemons).
+    """
+    order = {m: i for i, m in enumerate(modes)}
+    arrivals: queue.Queue = queue.Queue()
+
+    def run(mode: str) -> None:
+        try:
+            label = jobs[mode]()
+        except Exception:   # a job must never take the hotkey down; no answer is a valid answer
+            import sys, traceback
+            traceback.print_exc(file=sys.stderr)
+            label = None
+        arrivals.put((mode, label))
+
+    t0 = clock()
+    for m in modes:
+        if m in INSTANT:
+            run(m)   # answers at once by definition: queue it before anything else can, so it is always the first label shown
+    for m in modes:
+        if m not in INSTANT:
+            threading.Thread(target=run, args=(m,), daemon=True).start()
+
+    results: dict[str, str] = {}
+    pending = set(modes)
+    shown: int | None = None
+    events: list[Event] = []
+    while pending:
+        if shown is not None and all(order[p] > shown for p in pending):
+            break   # whatever is still coming ranks below what is already on screen
+        remaining = limit_s - (clock() - t0)
+        if remaining <= 0:
+            break
+        try:
+            mode, label = arrivals.get(timeout=remaining)
+        except queue.Empty:
+            break
+        batch = [(mode, label)]
+        while True:   # answers that piled up while the last label was being typed are judged together: no pointless middle step
+            try:
+                batch.append(arrivals.get_nowait())
+            except queue.Empty:
+                break
+        for mode, label in batch:
+            pending.discard(mode)
+            if label:
+                results[mode] = label
+        best = min((order[m] for m in results), default=None)
+        if best is None or (shown is not None and best >= shown):
+            continue
+        best_mode = modes[best]
+        verdict = show(best_mode, results[best_mode], first=shown is None)
+        at = round((clock() - t0) * 1000)
+        if verdict == DROPPED:
+            events.append(Event(best_mode, results[best_mode], at, "dropped"))
+            break
+        events.append(Event(best_mode, results[best_mode], at, "paste" if shown is None else "replace"))
+        shown = best
+        if verdict == DONE:
+            break
+    return events, (modes[shown] if shown is not None else None)
