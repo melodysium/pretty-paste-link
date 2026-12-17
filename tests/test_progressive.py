@@ -451,7 +451,63 @@ class Activity(unittest.TestCase):
         self.assertFalse(activity.untouched_since(993.0, sample=lambda: 995.0))      # a key press later
 
 
+class RangeLongerThanText(Typing):
+    """Firefox reports a selection range one longer than the text it selected (seen live: 26 for a 25 character label, in every
+    run). The text is what matters, so the replacement must work there, and must still refuse a selection that is not the label."""
+
+    def firefox(self, text, location=0, extra=1):
+        return field.Selection(bundle_id="com.example.App", location=location, length=len(text) + extra, text=text)
+
+    def test_a_range_one_longer_than_the_label_text_is_fine_when_the_text_is_the_label(self):
+        self.selection = self.firefox("a b")
+        d = make_display()
+        self.assertEqual(self.first(d), CONTINUE)
+        self.assertEqual(d.skew, 1)
+        self.assertEqual(self.replace(d, "Better"), CONTINUE)   # the guard sees the old label still selected
+        self.assertEqual(self.sent[-1][0], "replace")
+        self.selection = self.firefox("Better")                  # the app now selects the new label; the chain goes on,
+        self.assertEqual(self.replace(d, "Model", mode="llm"), CONTINUE)   # comparing text and location, not lengths
+
+    def test_text_that_is_not_the_label_still_ends_it_and_the_note_says_what_was_seen(self):
+        self.selection = self.firefox("a b c")
+        d = make_display()
+        self.assertEqual(self.first(d), DONE)
+        self.assertIn("'a b c'", d.notes["not_replaceable"])
+        self.assertIn("location 0 length 6", d.notes["not_replaceable"])
+
+    def test_the_selection_having_moved_or_changed_before_a_replacement_stops_it(self):
+        self.selection = self.firefox("a b")
+        d = make_display()
+        self.first(d)
+        self.sent.clear()
+        self.selection = self.firefox("a b", location=2)   # same text, somewhere else
+        self.assertEqual(self.replace(d, "Better"), DROPPED)
+        self.selection = self.firefox("a")                 # the user selected something else
+        self.assertEqual(self.replace(d, "Better"), DROPPED)
+        self.assertEqual(self.sent, [])
+
+    def test_the_label_is_compared_as_escaped_text(self):
+        self.selection = self.firefox("x \\[y\\]")
+        d = make_display()
+        self.assertEqual(self.first(d, label="x [y]"), CONTINUE)
+
+    def test_an_app_that_reports_no_text_keeps_the_length_rule(self):
+        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b") + 1)
+        d = make_display()
+        self.assertEqual(self.first(d), DONE)
+
+
 class ReadSelection(unittest.TestCase):
+    def test_the_selected_text_is_read_with_its_own_newlines_and_when_empty(self):
+        for stdout, text in (("com.x.App\n12\n5\nT:hello\n", "hello"), ("com.x.App\n12\n0\nT:\n", ""),
+                             ("com.x.App\n12\n5\nT:two\nlines\n", "two\nlines")):
+            with mock.patch.object(field.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=stdout)):
+                self.assertEqual(field.read_selection().text, text, stdout)
+
+    def test_a_missing_selected_text_stays_none(self):
+        with mock.patch.object(field.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="com.x.App\n12\n5\n")):
+            self.assertIsNone(field.read_selection().text)
+
     def test_parses_bundle_and_range(self):
         out = mock.Mock(returncode=0, stdout="com.x.App\n12\n5\n")
         with mock.patch.object(field.subprocess, "run", return_value=out):
