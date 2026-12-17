@@ -1,6 +1,6 @@
 README: 🤖 AI-generated  
 Underlying work: 🤖 AI, minimal human oversight  
-usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~10.9M tokens (10.3M cache reads, 512k new input, 133k output) across 2 subagents · ~$3.88 est.
+usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~21.0M tokens (20.0M cache reads, 743k new input, 231k output) across 3 subagents · ~$6.52 est.
 
 ---
 
