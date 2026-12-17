@@ -72,6 +72,7 @@ LSAPPINFO = "/usr/bin/lsappinfo"
 def frontmost_bundle_id(timeout: float = 0.6) -> str | None:
     """The frontmost app's bundle id from Launch Services (`lsappinfo`): about 20 ms per call, where asking System Events
     through osascript takes about 220 ms. None when it cannot say (the caller then asks System Events)."""
+    timeout = min(timeout, 0.3)   # it answers in ~20 ms; a stuck one must not delay the first paste or the System Events fallback
     try:
         asn = subprocess.run([LSAPPINFO, "front"], capture_output=True, text=True, timeout=timeout).stdout.strip()
         if not asn:

@@ -177,6 +177,23 @@ def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> su
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+MAX_ERROR_CHARS = 200
+
+
+def describe_error(e: BaseException, timeout: float | None = None) -> str:
+    """One short line about a failure, safe to log and show: never the command line (it holds the whole prompt, and a
+    `command` provider's text may hold a token), and never more than MAX_ERROR_CHARS."""
+    if isinstance(e, subprocess.TimeoutExpired):
+        text = f"timed out after {e.timeout:g} s" if e.timeout else "timed out"
+        return f"TimeoutExpired: {text}"
+    if isinstance(e, subprocess.CalledProcessError):
+        return f"CalledProcessError: exited {e.returncode}"
+    text = " ".join(str(e).split())
+    if len(text) > MAX_ERROR_CHARS:
+        text = text[:MAX_ERROR_CHARS - 1] + "…"
+    return f"{type(e).__name__}: {text}"
+
+
 def _api_key(lc: dict, default_env: str = "") -> str | None:
     """A key comes only from what the user configured for *this* provider: a key command, an explicitly named
     environment variable, or the provider's own conventional variable (default_env). Never another provider's."""
@@ -269,7 +286,7 @@ def ensure_apple_helper(path: str | Path | None = None) -> Path:
     """The compiled helper must already exist: compiling takes seconds and must never happen on a hotkey press."""
     exe = Path(path or "~/.cache/pretty-paste/apple-fm").expanduser()
     if not exe.is_file():
-        raise RuntimeError("apple helper not built: run scripts/build-apple-helper.sh once")
+        raise RuntimeError(f"apple helper not built at {exe}: run scripts/build-apple-helper.sh once (pass that path to it, or set [llm] apple_helper)")
     return exe
 
 
@@ -291,5 +308,5 @@ def predict(req: Request, cfg: Config) -> str | None:
         raw = PROVIDERS[lc["provider"]](system, user, lc)
         return sanitize(raw)
     except Exception as e:  # network, timeout, auth, bad config: all degrade to the fallback label
-        req.extras["llm_error"] = f"{type(e).__name__}: {e}"
+        req.extras["llm_error"] = describe_error(e)
         return None

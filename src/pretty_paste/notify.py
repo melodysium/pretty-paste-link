@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -29,7 +30,7 @@ def _spawn(argv: list[str], env: dict | None = None) -> None:
 
 
 def _one_line(text: str) -> str:
-    text = " ".join(str(text).split())
+    text = " ".join(str(text).replace("\x00", "").split())
     return text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 1] + "…"
 
 
@@ -66,15 +67,14 @@ def _due(cfg, key: str, now: float) -> bool:
     path = cfg.cache_dir / "notified.json"
     try:
         seen = json.loads(path.read_text())
-        seen = {k: v for k, v in seen.items() if isinstance(v, (int, float)) and now - v < window}
+        seen = {k: v for k, v in seen.items() if isinstance(v, (int, float)) and 0 <= now - v < window}   # a clock set back expires too
     except (OSError, ValueError, AttributeError):
         seen = {}
     due = key not in seen
     if due:
         seen[key] = now
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(seen))
+            logfile.private_write(path, json.dumps(seen))
         except OSError:
             traceback.print_exc(file=sys.stderr)
     return due
@@ -88,7 +88,9 @@ def report_error(cfg, kind: str, message: str, *, now: float | None = None) -> N
     except Exception:
         traceback.print_exc(file=sys.stderr)
     try:
-        if cfg["notify"]["methods"] and _due(cfg, f"{kind}:{message[:80]}", time.time() if now is None else now):
+        # numbers in the key are folded (addresses, ids, counters), so the same failure is one error however it is numbered
+        key = f"{kind}:{re.sub(r'[0-9a-fA-F]*[0-9][0-9a-fA-F]*', '#', message)[:80]}"
+        if cfg["notify"]["methods"] and _due(cfg, key, time.time() if now is None else now):
             _announce(cfg, kind, message)
     except Exception:
         traceback.print_exc(file=sys.stderr)

@@ -262,8 +262,7 @@ class Display:
         self.expected_selection = len(urls._escape_label(label).encode("utf-16-le")) // 2 if self.selected else 0
         try:  # bookkeeping after the paste has happened: failures here must not trigger a second paste
             if tc["hop_out"] and positioned:
-                self.state_file.parent.mkdir(parents=True, exist_ok=True)
-                self.state_file.write_text(json.dumps({"url": self.url, "ts": time.time(), "tail": link.tail_len}))
+                logfile.private_write(self.state_file, json.dumps({"url": self.url, "ts": time.time(), "tail": link.tail_len}))
         except Exception:
             traceback.print_exc(file=sys.stderr)
         replaceable = positioned and link.label_exact and 0 < link.label_len <= typist.MAX_ARROWS

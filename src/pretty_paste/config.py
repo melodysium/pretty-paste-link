@@ -174,4 +174,32 @@ def load(path: Path | None = None, env: dict | None = None) -> Config:
             print(f"pretty-paste: {path}: llm.send_page_title is no longer an option (the model always gets the page title); "
                   "use fetch.skip_hosts or --no-fetch to keep a page away from it", file=sys.stderr)
         data = _merge(DEFAULTS, raw)
-    return Config(copy.deepcopy(data), path)
+    cfg = Config(copy.deepcopy(data), path)
+    _sanitize(cfg.data)
+    return cfg
+
+
+def _sanitize(data: dict) -> None:
+    """A value of the wrong type in the config must not make every press fail: use the default and say so on stderr."""
+    import sys
+
+    def fallback(where: str, got) -> None:
+        print(f"pretty-paste: ignoring {where} = {got!r}: using the default", file=sys.stderr)
+
+    if not isinstance(data["cache_dir"], str) or not data["cache_dir"].strip() or data["cache_dir"].strip() in (".", ".."):
+        fallback("cache_dir", data["cache_dir"])
+        data["cache_dir"] = DEFAULTS["cache_dir"]
+    methods = data["notify"]["methods"]
+    if isinstance(methods, str):
+        data["notify"]["methods"] = [methods]
+    elif not isinstance(methods, list) or not all(isinstance(m, str) for m in methods):
+        fallback("notify.methods", methods)
+        data["notify"]["methods"] = list(DEFAULTS["notify"]["methods"])
+    for section, key in (("log", "max_lines"), ("notify", "repeat_after_minutes"), ("notify", "dialog_seconds")):
+        v = data[section][key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            fallback(f"{section}.{key}", v)
+            data[section][key] = DEFAULTS[section][key]
+    if not isinstance(data["log"]["file"], str):
+        fallback("log.file", data["log"]["file"])
+        data["log"]["file"] = ""
