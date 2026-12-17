@@ -1,6 +1,7 @@
 #!/bin/sh
-# Launcher: finds python3 even under Karabiner's minimal PATH, and works through a symlink
-# (e.g. ~/.local/bin/pretty-paste -> this file).
+# Launcher: finds a python3 >= 3.11 even under Karabiner's minimal PATH, and works through a symlink
+# (e.g. ~/.local/bin/pretty-paste -> this file). If none is found it still performs the Cmd+V that
+# Karabiner swallowed, so the shortcut never silently does nothing.
 src="$0"
 while [ -L "$src" ]; do
   dir=$(cd "$(dirname "$src")" && pwd)
@@ -10,4 +11,10 @@ done
 root=$(cd "$(dirname "$src")/.." && pwd)
 PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
-exec python3 -m pretty_paste "$@"
+for py in python3.15 python3.14 python3.13 python3.12 python3.11 python3; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    exec "$py" -m pretty_paste "$@"
+  fi
+done
+echo "pretty-paste: needs Python 3.11 or newer (none found on PATH); pasting normally instead" >&2
+exec osascript -e 'tell application "System Events" to keystroke "v" using command down'

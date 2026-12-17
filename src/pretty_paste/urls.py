@@ -27,7 +27,10 @@ def parse_clipboard_url(text: str) -> str | None:
         candidate = candidate[1:-1]
     if not _URL_RE.match(candidate):
         return None
-    parts = urlsplit(candidate)
+    try:
+        parts = urlsplit(candidate)
+    except ValueError:  # e.g. "http://[abc" (invalid IPv6 literal)
+        return None
     if not parts.netloc:
         return None
     return candidate

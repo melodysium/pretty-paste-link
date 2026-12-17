@@ -70,15 +70,30 @@ def wait_modifiers_released(timeout_ms: int, poll=modifiers_down, sleep=time.sle
 
 
 def read_clipboard() -> str:
-    return subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+    # bytes + replace: a non-UTF-8 payload must not crash the hotkey (it simply won't look like a URL)
+    return subprocess.run(["pbpaste"], capture_output=True).stdout.decode("utf-8", errors="replace")
 
 
 def write_clipboard(text: str) -> None:
     subprocess.run(["pbcopy"], input=text, text=True, check=True)
 
 
+class KeystrokeError(RuntimeError):
+    pass
+
+
+# Set once we may have sent Cmd+V: after that, falling back to another Cmd+V could paste twice.
+attempted_paste = False
+
+
 def run_applescript(script: str) -> None:
-    subprocess.run(["osascript", "-e", script], check=True, capture_output=True, timeout=15)
+    global attempted_paste
+    attempted_paste = True
+    try:
+        subprocess.run(["osascript", "-e", script], check=True, capture_output=True, text=True, timeout=15)
+    except subprocess.CalledProcessError as e:
+        # osascript's own message is the real diagnosis ("not allowed assistive access", ...)
+        raise KeystrokeError((e.stderr or "").strip() or f"osascript exited {e.returncode}") from e
 
 
 def plain_paste(settle_ms: int = 0) -> None:
@@ -86,15 +101,20 @@ def plain_paste(settle_ms: int = 0) -> None:
 
 
 def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> dict:
-    """Paste the plan's text and place the caret. Returns facts for logging."""
+    """Paste the plan's text and place the caret. Returns facts for logging.
+
+    The clipboard is restored even when the keystrokes fail, so a failed press never leaves the link text there.
+    """
     released = wait_modifiers_released(modifier_timeout_ms)
     if not released:
         # Arrow keys would combine with the held modifier; paste only and leave the caret at the end.
         plan = Plan(text=plan.text, lefts=0, select_left=0)
     if plan.text:
         write_clipboard(plan.text)
-    run_applescript(applescript(plan, settle_ms))
-    if restore_text is not None and plan.text:
-        time.sleep(0.05)
-        write_clipboard(restore_text)
-    return {"modifiers_released": released}
+    try:
+        run_applescript(applescript(plan, settle_ms))
+    finally:
+        if restore_text is not None and plan.text:
+            time.sleep(0.05)
+            write_clipboard(restore_text)
+    return {"modifiers_released": released, "arrows_sent": released}

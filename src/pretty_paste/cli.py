@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -88,7 +89,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Karabiner has already swallowed the real Cmd+V, so an error here must never mean "nothing pasted"."""
     args = build_parser().parse_args(argv)
+    try:
+        return _run(args)
+    except Exception:
+        traceback.print_exc(file=sys.stderr)  # Karabiner's rule appends stderr to ~/.cache/pretty-paste/stderr.log
+        if not args.dry_run and not typist.attempted_paste:
+            try:
+                typist.wait_modifiers_released(1000)
+                typist.plain_paste()
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+        return 1
+
+
+def _run(args: argparse.Namespace) -> int:
     cfg = config_mod.load(args.config)
     mode = args.mode or cfg["mode"]
     t_start = time.monotonic()
@@ -158,10 +174,15 @@ def main(argv: list[str] | None = None) -> int:
 
     facts = typist.execute(plan, settle_ms=tc["paste_settle_ms"], modifier_timeout_ms=tc["modifier_release_timeout_ms"],
                            restore_text=clipboard if tc["restore_clipboard"] else None)
-    if tc["hop_out"]:
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps({"url": url, "ts": time.time(), "tail": link.tail_len}))
-    _log(cfg, json.dumps({**report, **facts}, ensure_ascii=False))
+    try:  # bookkeeping after the paste has happened: failures here must not trigger a second paste
+        if tc["hop_out"] and facts["arrows_sent"]:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            state_file.write_text(json.dumps({"url": url, "ts": time.time(), "tail": link.tail_len + (1 if plan.select_left else 0)}))
+        _log(cfg, json.dumps({**report, **facts}, ensure_ascii=False))
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+    if decision.notes.get("llm_error"):
+        print(f"pretty-paste: model call failed, used {decision.source} label: {decision.notes['llm_error']}", file=sys.stderr)
     return 0
 
 

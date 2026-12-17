@@ -114,3 +114,51 @@ class ChooseLabel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailureSafety(unittest.TestCase):
+    def test_clipboard_restored_when_keystrokes_fail(self):
+        calls = []
+        with mock.patch.object(typist, "wait_modifiers_released", return_value=True), \
+             mock.patch.object(typist, "write_clipboard", side_effect=lambda t: calls.append(("clip", t))), \
+             mock.patch.object(typist, "run_applescript", side_effect=typist.KeystrokeError("not allowed assistive access")), \
+             mock.patch.object(typist.time, "sleep"):
+            with self.assertRaises(typist.KeystrokeError):
+                typist.execute(typist.Plan("[a](u)", 1, 1), settle_ms=0, modifier_timeout_ms=0, restore_text="https://u")
+        self.assertEqual(calls, [("clip", "[a](u)"), ("clip", "https://u")])
+
+    def test_osascript_stderr_is_surfaced(self):
+        import subprocess
+        err = subprocess.CalledProcessError(1, "osascript", stderr="osascript is not allowed assistive access")
+        with mock.patch.object(typist.subprocess, "run", side_effect=err):
+            with self.assertRaises(typist.KeystrokeError) as cm:
+                typist.run_applescript("x")
+        self.assertIn("not allowed assistive access", str(cm.exception))
+
+    def test_crash_falls_back_to_plain_paste(self):
+        typist.attempted_paste = False
+        with mock.patch.object(cli, "_run", side_effect=RuntimeError("boom")), \
+             mock.patch.object(typist, "wait_modifiers_released"), \
+             mock.patch.object(typist, "plain_paste") as pp, mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(cli.main(["--no-context"]), 1)
+        pp.assert_called_once()
+
+    def test_no_second_paste_once_keystrokes_were_attempted(self):
+        typist.attempted_paste = True
+        try:
+            with mock.patch.object(cli, "_run", side_effect=RuntimeError("boom")), \
+                 mock.patch.object(typist, "plain_paste") as pp, mock.patch("sys.stderr", new_callable=io.StringIO):
+                cli.main(["--no-context"])
+            pp.assert_not_called()
+        finally:
+            typist.attempted_paste = False
+
+    def test_dry_run_never_pastes_on_crash(self):
+        with mock.patch.object(cli, "_run", side_effect=RuntimeError("boom")), \
+             mock.patch.object(typist, "plain_paste") as pp, mock.patch("sys.stderr", new_callable=io.StringIO):
+            cli.main(["--dry-run"])
+        pp.assert_not_called()
+
+    def test_invalid_url_is_just_not_a_url(self):
+        for text in ["http://[abc", "https://[::1", "http://exa mple.com"]:
+            self.assertIsNone(urls.parse_clipboard_url(text), text)
