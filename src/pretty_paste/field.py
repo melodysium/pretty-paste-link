@@ -1,0 +1,62 @@
+"""Best-effort read of the frontmost app and the text around the caret (Accessibility API).
+
+Reading is passive: it does not move focus or send input. Many apps (notably Electron/Chromium ones such as
+Discord, Slack, VS Code) expose little or nothing here; callers must treat the text as optional.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass
+
+_SCRIPT = r'''
+tell application "System Events"
+  set p to first application process whose frontmost is true
+  set bid to bundle identifier of p
+  set out to bid
+  try
+    set f to value of attribute "AXFocusedUIElement" of p
+    set v to value of attribute "AXValue" of f
+    set r to value of attribute "AXSelectedTextRange" of f
+    set out to bid & linefeed & (item 1 of r as text) & linefeed & (item 2 of r as text) & linefeed & v
+  end try
+  return out
+end tell
+'''
+
+
+@dataclass
+class FieldContext:
+    bundle_id: str | None = None
+    before: str = ""
+    after: str = ""
+
+
+def split_at_caret(value: str, location: int, length: int) -> tuple[str, str]:
+    """AXSelectedTextRange counts UTF-16 code units; split the Python string accordingly.
+
+    Text covered by the selection is dropped (it will be replaced by the paste).
+    """
+    raw = value.encode("utf-16-le")
+    before = raw[: 2 * location].decode("utf-16-le", errors="ignore")
+    after = raw[2 * (location + length):].decode("utf-16-le", errors="ignore")
+    return before, after
+
+
+def parse_output(out: str) -> FieldContext:
+    lines = out.rstrip("\n").split("\n", 3)
+    ctx = FieldContext(bundle_id=lines[0].strip() or None)
+    if len(lines) == 4 and re.fullmatch(r"\d+", lines[1].strip()) and re.fullmatch(r"\d+", lines[2].strip()):
+        ctx.before, ctx.after = split_at_caret(lines[3], int(lines[1]), int(lines[2]))
+    return ctx
+
+
+def read_field(timeout: float = 0.6) -> FieldContext:
+    try:
+        out = subprocess.run(["osascript", "-e", _SCRIPT], capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return FieldContext()
+    if out.returncode != 0:
+        return FieldContext()
+    return parse_output(out.stdout)
