@@ -84,7 +84,7 @@ one (your text is never touched on a guess). Immediately before the keystrokes (
   (which is why a baseline is sampled after each of our own edits), so treat that guard as unproven until tried in those apps.
 
 A replacement also needs the old and new label to be countable (see "known limits"); a new label that is not (say, with a ™ or
-Vietnamese text) is skipped while a better answer can still arrive and applied, as the last label, if none can. A label that is
+Vietnamese text) is skipped while a better answer can still arrive and applied, as the last label, if none can. (The very first label is pasted as soon as it arrives, countable or not; if it is not, nothing replaces it.) A label that is
 unchanged, or that is itself a URL (editors turn that into a link of their own), is not pasted over a selection. The label is
 re-selected after each replacement when `select_label` is on, otherwise the caret stays just after it. There is still a window
 of roughly a tenth of a second or more (starting `osascript`) between the final check and the keystrokes; if you type inside it,
