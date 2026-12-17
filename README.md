@@ -7,8 +7,8 @@ usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~90.4M tokens (87.5M cache reads
 > **Disclaimer: this project is fully vibe coded.** Claude (via Claude Code) wrote all of the code, tests and docs here, and
 > the maintainer who directed it has not reviewed the code themself. Its unit tests pass (with every keystroke, clipboard and
 > input query stubbed), and the maintainer has tried the basic paste in real apps and reports it working pretty well, but
-> **there has been no systematic live testing, and the in-place label replacement (several modes at once) has been seen to fail
-> in the one app it was tried in (Firefox: the selection could not be confirmed, so the tool never replaced anything)**. Read the source before you rely on it. Bug reports and pull requests are welcome.
+> **there has been no systematic live testing, and the in-place label replacement (several modes at once) has been tried live in
+> one app only (Firefox, where it needed a fix and now works for the maintainer)**. Read the source before you rely on it. Bug reports and pull requests are welcome.
 
 # pretty-paste
 
@@ -38,9 +38,9 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Eval harness against the maintainer's real labels | built (results below) |
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
 | Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
-| Several modes at once, replacing the label in place (`mode = ["llm", "title", "url"]`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live twice in Firefox, where the first paste worked but **no replacement happened** (the check that the label is still selected could not be confirmed; the log now says why) |
+| Several modes at once, replacing the label in place (`mode = ["llm", "title", "url"]`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live in Firefox: the first version refused every replacement because Firefox reports a selection range one character longer than its text; after comparing the selected text instead, the maintainer reports it works |
 | Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
-| Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; **a real macOS banner has not been seen** |
+| Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; the maintainer has seen the dialogs and the helper's notification path work; not verified: the helper started by Karabiner, a click after the helper has exited, a helper that dies before it says anything (now a fallback, untested live) |
 
 ## How it works
 
