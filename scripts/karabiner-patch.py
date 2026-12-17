@@ -60,8 +60,8 @@ def main():
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
 
-    original = args.target.read_text()
-    patched = text_patch(original, json.loads(args.rules.read_text())["rules"])
+    original = args.target.read_text(encoding="utf-8")
+    patched = text_patch(original, json.loads(args.rules.read_text(encoding="utf-8"))["rules"])
 
     if args.apply:
         if patched == original:
@@ -73,7 +73,7 @@ def main():
         # Karabiner reloads the moment the file changes: write a temp file and rename so it never sees a partial file.
         fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=".karabiner-patch-")
         try:
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(patched)
             shutil.copymode(real, tmp)
             os.replace(tmp, real)
@@ -82,7 +82,7 @@ def main():
             raise
         print(f"patched {real} (backup: {bak})", file=sys.stderr)
     elif args.out:
-        args.out.write_text(patched)
+        args.out.write_text(patched, encoding="utf-8")
     elif args.diff:
         sys.stdout.writelines(difflib.unified_diff(original.splitlines(True), patched.splitlines(True), "karabiner.json", "karabiner.json (patched)"))
     else:

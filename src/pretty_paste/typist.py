@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ctypes
 import subprocess
+import sys
 import time
+import traceback
 from dataclasses import dataclass
 
 from .urls import Link
@@ -123,6 +125,9 @@ def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_tex
         run_applescript(applescript(plan, settle_ms))
     finally:
         if restore_text is not None and plan.text:
-            time.sleep(0.05)
-            write_clipboard(restore_text)
-    return {"modifiers_released": released, "arrows_sent": released}
+            try:
+                time.sleep(0.05)
+                write_clipboard(restore_text)
+            except Exception:   # must not mask the keystroke error, or turn a finished paste into a reported failure
+                traceback.print_exc(file=sys.stderr)
+    return {"modifiers_released": released, "arrows_sent": released and plan.lefts > 0}
