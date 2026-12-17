@@ -49,7 +49,7 @@ def main():
 
     if not (args.mode or args.export_batch or args.score_batch):
         ap.error("--mode is required")
-    cfg = config.load(env={"PRETTY_PASTE_CONFIG": ""})
+    cfg = config.defaults()
     cfg.data["fetch"]["skip_hosts"] = ["*"]  # belt and braces: eval never touches the network for titles
     lc = cfg["llm"]
     lc["timeout_seconds"] = args.timeout

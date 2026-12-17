@@ -1,43 +1,132 @@
-"""Fetch a page's title (og:title, falling back to <title>), cheaply and with a hard timeout."""
+"""Fetch a page's title (oEmbed for YouTube/Spotify, else og:title or <title>), cheaply, with hard limits.
+
+Limits, because the URL comes from the clipboard and the page from anywhere: one total wall-clock deadline for the
+whole request; at most max_bytes read; a linear-time parser that only looks at the start of the document; redirects
+re-checked against skip_hosts and refused when they leave http(s) or reach a private address.
+"""
 
 from __future__ import annotations
 
 import fnmatch
-import html
+import ipaddress
 import json
 import re
+import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
-_OG_RE = re.compile(r"""<meta[^>]+property\s*=\s*["']og:title["'][^>]*>""", re.IGNORECASE)
-_CONTENT_RE = re.compile(r"""content\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
-_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-# Trailing " - Site", " | Site", " · Site", " — Site" decoration.
-_SITE_SUFFIX_RE = re.compile(r"\s+[\|·—–-]\s+[^|·—–-]{1,40}$")
+from .urls import clean_label
+
+MAX_TITLE_CHARS = 200
+_HEAD_BYTES = 65536
+
+# Trailing " | Site", " · Site", " — Site", " – Site" decoration: unambiguous separators.
+_SITE_SUFFIX_RE = re.compile(r"\s+[|·—–]\s+[^|·—–]{1,40}$")
+# " - Site" is ambiguous ("Spider-Man - No Way Home"), so only strip it when the suffix is a known site or the URL's own brand.
+_HYPHEN_SUFFIX_RE = re.compile(r"\s+-\s+([^|·—–-]{1,40})$")
+_KNOWN_SITES = {
+    "youtube", "spotify", "wikipedia", "reddit", "github", "medium", "substack", "twitter", "x", "bluesky", "soundcloud",
+    "bandcamp", "vimeo", "twitch", "stack overflow", "genius", "imgur", "tumblr", "pinterest", "linkedin", "facebook",
+}
+
+
+class _TitleParser(HTMLParser):
+    """Collect og:title and <title>; stops caring after </head>. Linear in the input size."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.og: str | None = None
+        self.title_parts: list[str] = []
+        self._in_title = False
+        self.done = False
+
+    def handle_starttag(self, tag, attrs):
+        if self.done:
+            return
+        if tag == "meta":
+            a = {k.lower(): (v or "") for k, v in attrs}
+            if a.get("property", "").lower() == "og:title" and a.get("content", "").strip() and self.og is None:
+                self.og = a["content"]
+        elif tag == "title":
+            self._in_title = True
+        elif tag == "body":
+            self.done = True
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        elif tag == "head":
+            self.done = True
+
+    def handle_data(self, data):
+        if self._in_title and not self.done:
+            self.title_parts.append(data)
 
 
 def extract_title(document: str) -> str | None:
-    m = _OG_RE.search(document)
-    if m:
-        c = _CONTENT_RE.search(m.group(0))
-        if c and c.group(2).strip():
-            return " ".join(html.unescape(c.group(2)).split())
-    m = _TITLE_RE.search(document)
-    if m and m.group(1).strip():
-        return " ".join(html.unescape(m.group(1)).split())
-    return None
+    parser = _TitleParser()
+    try:
+        # feed in slices so a hostile document can't keep us parsing after the head is over
+        for i in range(0, min(len(document), _HEAD_BYTES * 2), 4096):
+            parser.feed(document[i:i + 4096])
+            if parser.done:
+                break
+    except Exception:
+        pass
+    text = parser.og or " ".join("".join(parser.title_parts).split())
+    text = " ".join(text.split())
+    return clean_label(text, MAX_TITLE_CHARS) or None
 
 
-def clean_title(title: str) -> str:
-    """Drop one trailing site-name decoration: 'Foo bar - Example' -> 'Foo bar'."""
+def clean_title(title: str, brand: str | None = None) -> str:
+    """Drop one trailing site-name decoration: 'Foo bar - YouTube' -> 'Foo bar'."""
     stripped = _SITE_SUFFIX_RE.sub("", title).strip()
+    m = _HYPHEN_SUFFIX_RE.search(stripped)
+    if m:
+        site = m.group(1).strip().casefold()
+        if site in _KNOWN_SITES or (brand and site == brand.casefold()):
+            stripped = stripped[: m.start()].strip()
     return stripped or title
 
 
 def host_skipped(url: str, patterns: list[str]) -> bool:
-    host = urlsplit(url).hostname or ""
-    return any(fnmatch.fnmatch(host, p) for p in patterns)
+    """fnmatch against the hostname; '*.corp.com' also covers 'corp.com' itself."""
+    host = (urlsplit(url).hostname or "").lower()
+    for p in patterns:
+        p = p.lower()
+        if fnmatch.fnmatch(host, p) or (p.startswith("*.") and host == p[2:]):
+            return True
+    return False
+
+
+def is_private_host(host: str) -> bool:
+    """Literal private/loopback/link-local addresses and obviously local names. (No DNS lookups.)"""
+    host = host.strip("[]").lower()
+    if host in ("localhost", "") or host.endswith((".localhost", ".local", ".internal", ".lan", ".home.arpa")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+
+
+def _allowed(url: str, skip: list[str]) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme in ("http", "https") and not host_skipped(url, skip) and not is_private_host(parts.hostname or "")
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self, skip: list[str]):
+        self.skip = skip
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed(newurl, self.skip):
+            raise urllib.error.URLError(f"redirect to a disallowed target refused: {urlsplit(newurl).hostname}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 @dataclass(frozen=True)
@@ -49,37 +138,57 @@ class Page:
 
 # Sites whose HTML is useless to a plain GET (JS-rendered or consent walls) but which publish oEmbed.
 _OEMBED = (
-    (lambda h: h == "youtu.be" or h.endswith("youtube.com"), "https://www.youtube.com/oembed?format=json&url={}"),
-    (lambda h: h.endswith("spotify.com"), "https://open.spotify.com/oembed?url={}"),
+    (lambda h: h == "youtu.be" or h.endswith(".youtube.com") or h == "youtube.com", "https://www.youtube.com/oembed?format=json&url={}"),
+    (lambda h: h == "spotify.com" or h.endswith(".spotify.com"), "https://open.spotify.com/oembed?url={}"),
 )
 
 
-def _get(url: str, cfg: dict, accept: str) -> tuple[str, bytes] | None:
+def _get(url: str, cfg: dict, accept: str, deadline: float) -> tuple[str, bytes] | None:
     fc = cfg["fetch"]
+    skip = fc["skip_hosts"]
+    if not _allowed(url, skip):
+        return None
+    opener = urllib.request.build_opener(_CheckedRedirects(skip))
     req = urllib.request.Request(url, headers={"User-Agent": fc["user_agent"], "Accept": accept, "Accept-Language": "en"})
     try:
-        with urllib.request.urlopen(req, timeout=fc["timeout_seconds"]) as resp:
-            return resp.headers.get("Content-Type", ""), resp.read(fc["max_bytes"])
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        with opener.open(req, timeout=remaining) as resp:
+            ctype = resp.headers.get("Content-Type", "")
+            chunks, total = [], 0
+            while total < fc["max_bytes"] and time.monotonic() < deadline:
+                chunk = resp.read(min(16384, fc["max_bytes"] - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if b"</head>" in chunk.lower():   # everything we want is in the head
+                    break
+            return ctype, b"".join(chunks)
     except Exception:
         return None
 
 
 def fetch_page(url: str, cfg: dict) -> Page | None:
-    """Title (and author, via oEmbed) for a public URL; None when unreachable or opaque to a plain GET."""
-    if host_skipped(url, cfg["fetch"]["skip_hosts"]):
+    """Title (and author, via oEmbed) for a public URL; None when unreachable, disallowed or opaque to a plain GET."""
+    fc = cfg["fetch"]
+    if not _allowed(url, fc["skip_hosts"]):
         return None
+    deadline = time.monotonic() + fc["timeout_seconds"]   # one budget for the oEmbed attempt and the HTML fallback together
     host = (urlsplit(url).hostname or "").lower()
     for matches, template in _OEMBED:
         if matches(host):
-            got = _get(template.format(quote(url, safe="")), cfg, "application/json")
+            got = _get(template.format(quote(url, safe="")), cfg, "application/json", deadline)
             if got:
                 try:
                     data = json.loads(got[1])
-                    if data.get("title"):
-                        return Page(" ".join(str(data["title"]).split()), data.get("author_name"), "oembed")
+                    if isinstance(data, dict) and isinstance(data.get("title"), str) and data["title"].strip():
+                        author = data.get("author_name") if isinstance(data.get("author_name"), str) else None
+                        return Page(clean_label(data["title"], MAX_TITLE_CHARS), clean_label(author, 80) if author else None, "oembed")
                 except ValueError:
                     pass
-    got = _get(url, cfg, "text/html,*/*;q=0.5")
+    got = _get(url, cfg, "text/html,*/*;q=0.5", deadline)
     if not got or not ("html" in got[0] or "xml" in got[0]):
         return None
     title = extract_title(got[1].decode("utf-8", errors="replace"))

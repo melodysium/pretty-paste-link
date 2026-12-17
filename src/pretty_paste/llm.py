@@ -13,8 +13,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
+import urllib.error
 import urllib.request
+from urllib.parse import urlsplit, urlunsplit
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,8 +54,18 @@ def _clip(text: str, n: int, *, keep_end: bool) -> str:
     return ("…" + text[-n:]) if keep_end else (text[:n] + "…")
 
 
+def redact_url(url: str) -> str:
+    """What a model gets to see of a URL: scheme, host and path. No credentials (userinfo), query or fragment, which
+    is where tokens, magic-link ids and signed parameters live and where nothing a label needs is."""
+    p = urlsplit(url)
+    host = p.hostname or ""
+    if p.port:
+        host += f":{p.port}"
+    return urlunsplit((p.scheme, host, p.path, "", ""))
+
+
 def format_request(req: Request, *, with_title: bool = True, with_field: bool = True, side_chars: int = 400) -> str:
-    lines = [f"URL: {req.url}"]
+    lines = [f"URL: {redact_url(req.url)}"]
     if with_title and req.page_title:
         lines.append(f"Page title: {req.page_title}")
         if req.page_author:
@@ -113,27 +126,51 @@ def sanitize(raw: str, max_len: int = 100) -> str | None:
 
 # --------------------------------------------------------------------------- providers
 
-def _api_key(lc: dict) -> str | None:
+def _run_shell(cmd: str, stdin: str | None, timeout: float) -> subprocess.CompletedProcess:
+    """shell=True with a timeout can hang on grandchildren holding the pipes; run in its own process group and kill it."""
+    proc = subprocess.Popen(cmd, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _api_key(lc: dict, default_env: str = "") -> str | None:
+    """A key comes only from what the user configured for *this* provider: a key command, an explicitly named
+    environment variable, or the provider's own conventional variable (default_env). Never another provider's."""
     if lc.get("api_key_command"):
         try:
-            out = subprocess.run(lc["api_key_command"], shell=True, capture_output=True, text=True, timeout=3)
+            out = _run_shell(lc["api_key_command"], None, 3)
             if out.returncode == 0 and out.stdout.strip():
                 return out.stdout.strip()
         except Exception:
             pass
-    return os.environ.get(lc.get("api_key_env", "")) or None
+    return os.environ.get(lc.get("api_key_env") or default_env or "-") or None
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None   # urllib would forward Authorization / x-api-key to the new host
 
 
 def _post_json(url: str, headers: dict, body: dict, timeout: float) -> dict:
+    p = urlsplit(url)
+    authed = any(k.lower() in ("authorization", "x-api-key") for k in headers)
+    if authed and p.scheme != "https" and (p.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
+        raise RuntimeError("refusing to send an API key over plain http to a non-local host")
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"content-type": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.build_opener(_NoRedirects()).open(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
 
 def _anthropic(system: str, user: str, lc: dict) -> str:
-    key = _api_key(lc)
+    key = _api_key(lc, "ANTHROPIC_API_KEY")
     if not key:
-        raise RuntimeError("no Anthropic API key (set api_key_env or api_key_command)")
+        raise RuntimeError("no Anthropic API key (set ANTHROPIC_API_KEY, api_key_env or api_key_command)")
     data = _post_json(
         lc.get("base_url") or "https://api.anthropic.com/v1/messages",
         {"x-api-key": key, "anthropic-version": "2023-06-01"},
@@ -146,7 +183,7 @@ def _anthropic(system: str, user: str, lc: dict) -> str:
 
 def _openai_compatible(system: str, user: str, lc: dict) -> str:
     base = (lc.get("base_url") or "https://api.openai.com/v1").rstrip("/")
-    key = _api_key(lc)
+    key = _api_key(lc)   # no default variable: another provider's key must never be sent to this base_url
     headers = {"authorization": f"Bearer {key}"} if key else {}
     data = _post_json(
         f"{base}/chat/completions", headers,
@@ -160,8 +197,7 @@ def _openai_compatible(system: str, user: str, lc: dict) -> str:
 def _command(system: str, user: str, lc: dict) -> str:
     if not lc.get("command"):
         raise RuntimeError("provider=command needs llm.command")
-    out = subprocess.run(lc["command"], shell=True, input=json.dumps({"system": system, "user": user, "model": lc["model"]}),
-                         capture_output=True, text=True, timeout=lc["timeout_seconds"])
+    out = _run_shell(lc["command"], json.dumps({"system": system, "user": user, "model": lc["model"]}), lc["timeout_seconds"])
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or f"command exited {out.returncode}")
     return out.stdout
@@ -191,13 +227,10 @@ def _apple(system: str, user: str, lc: dict) -> str:
 
 
 def ensure_apple_helper() -> Path:
-    """Compile helpers/apple-fm.swift once into the cache; reuse until the source changes."""
-    src = REPO_ROOT / "helpers" / "apple-fm.swift"
+    """The compiled helper must already exist: compiling takes seconds and must never happen on a hotkey press."""
     exe = Path("~/.cache/pretty-paste/apple-fm").expanduser()
-    if exe.is_file() and exe.stat().st_mtime >= src.stat().st_mtime:
-        return exe
-    exe.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["swiftc", "-O", "-o", str(exe), str(src)], check=True, capture_output=True, timeout=240)
+    if not exe.is_file():
+        raise RuntimeError("apple helper not built: run scripts/build-apple-helper.sh once")
     return exe
 
 

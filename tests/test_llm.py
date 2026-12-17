@@ -7,7 +7,7 @@ from pretty_paste import config, llm
 
 
 def make_cfg(**llm_over):
-    cfg = config.load(env={"PRETTY_PASTE_CONFIG": ""})
+    cfg = config.defaults()
     cfg.data["llm"].update(llm_over)
     return cfg
 
@@ -82,6 +82,7 @@ class Providers(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def setUp(self):
         _Handler.seen.clear()
@@ -150,3 +151,55 @@ class Providers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrivacyAndCredentials(unittest.TestCase):
+    def test_model_sees_no_query_fragment_or_userinfo(self):
+        req = llm.Request(url="https://user:pw@e.com:8443/a/b?token=SECRET&si=1#frag")
+        text = llm.format_request(req)
+        self.assertIn("URL: https://e.com:8443/a/b\n", text)
+        for leaked in ["SECRET", "user", "pw@", "frag", "si=1"]:
+            self.assertNotIn(leaked, text)
+
+    def test_other_providers_key_is_never_forwarded(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-should-not-travel"}):
+            self.assertIsNone(llm._api_key({"api_key_env": "", "api_key_command": ""}))           # openai_compatible default
+            self.assertEqual(llm._api_key({"api_key_env": "", "api_key_command": ""}, "ANTHROPIC_API_KEY"), "sk-ant-should-not-travel")
+            self.assertIsNone(llm._api_key({"api_key_env": "SOME_OTHER_VAR", "api_key_command": ""}, "ANTHROPIC_API_KEY"))
+
+    def test_key_refused_over_plain_http_to_remote_host(self):
+        with self.assertRaises(RuntimeError):
+            llm._post_json("http://api.example.com/v1/x", {"authorization": "Bearer k"}, {}, 1)
+
+    def test_redirects_are_not_followed(self):
+        import http.server
+        class R(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(302); self.send_header("Location", "http://127.0.0.1:9/elsewhere"); self.end_headers()
+            def log_message(self, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), R)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            import urllib.error
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                llm._post_json(f"http://127.0.0.1:{srv.server_port}/x", {"authorization": "Bearer k"}, {}, 2)
+            cm.exception.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_shell_timeout_kills_the_whole_group_quickly(self):
+        import subprocess, time
+        t = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            llm._run_shell("sleep 30 & sleep 30", None, 0.3)
+        self.assertLess(time.monotonic() - t, 3)
+
+    def test_apple_helper_is_never_compiled_on_a_keypress(self):
+        from unittest import mock
+        with mock.patch.object(llm.Path, "is_file", return_value=False), mock.patch.object(llm.subprocess, "run") as run:
+            with self.assertRaises(RuntimeError):
+                llm.ensure_apple_helper()
+        run.assert_not_called()

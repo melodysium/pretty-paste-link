@@ -118,6 +118,10 @@ def _brand(host: str) -> str:
     return host
 
 
+def brand_of(url: str) -> str:
+    return _brand(urlsplit(url).netloc)
+
+
 # Per-site structural rules. Each returns a Guess or None. Order matters (first hit wins).
 def _site_guess(host: str, segs: list[str], case: str) -> Guess | None:
     h = site_name(host)

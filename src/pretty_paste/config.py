@@ -48,7 +48,7 @@ DEFAULTS: dict = {
         "timeout_seconds": 1.0,   # page-title fetch; on timeout the URL guess is used
         "max_bytes": 262144,
         "user_agent": "pretty-paste/0.1 (+local hotkey tool)",
-        "skip_hosts": [],          # glob patterns, e.g. ["*.example-corp.com"]: never fetch these
+        "skip_hosts": [],          # glob patterns, e.g. ["*.example-corp.com"]: never requested, never sent to a model
     },
     "context": {
         "read_field_text": True,   # best effort: text around the caret via the Accessibility API
@@ -61,7 +61,7 @@ DEFAULTS: dict = {
         "model": "haiku",          # claude_cli takes an alias ("haiku") or full id; anthropic wants a full id
         "claude_command": "claude",
         "base_url": "",            # openai_compatible only, e.g. http://localhost:11434/v1
-        "api_key_env": "ANTHROPIC_API_KEY",
+        "api_key_env": "",         # name of an env var holding the key; anthropic also tries ANTHROPIC_API_KEY, others never default
         "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste -w`
         "command": "",             # provider=command: reads JSON request on stdin, prints the label
         "timeout_seconds": 1.0,   # model call; on timeout the page title is used (so worst case is fetch + model)
@@ -121,6 +121,11 @@ class Config:
             if cand.is_file():
                 return cand
         return None
+
+
+def defaults() -> Config:
+    """The built-in defaults only: ignores every config file (for tests, evals and scripts that must be hermetic)."""
+    return Config(copy.deepcopy(DEFAULTS), None)
 
 
 def load(path: Path | None = None, env: dict | None = None) -> Config:

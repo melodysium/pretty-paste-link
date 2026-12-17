@@ -29,7 +29,7 @@ class TitleExtraction(unittest.TestCase):
         self.assertFalse(fetch.host_skipped("https://xkcd.com/1", ["*.corp.example"]))
 
     def test_fetch_skips_without_network_when_host_skipped(self):
-        cfg = config.load(env={"PRETTY_PASTE_CONFIG": ""}).data
+        cfg = config.defaults().data
         cfg["fetch"]["skip_hosts"] = ["*.corp.example"]
         self.assertIsNone(fetch.fetch_title("https://wiki.corp.example/x", cfg))
 
@@ -63,3 +63,68 @@ class FieldParsing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchHardening(unittest.TestCase):
+    def test_pathological_html_is_linear(self):
+        import time
+        for doc in ["<meta " * 60000, "<title " * 60000, "<meta property='og:title' " * 20000, "<" * 200000]:
+            t = time.monotonic()
+            fetch.extract_title(doc)
+            self.assertLess(time.monotonic() - t, 1.0)
+
+    def test_only_the_head_counts(self):
+        self.assertEqual(fetch.extract_title("<head><title>Real</title></head><body><title>Fake</title>"), "Real")
+        self.assertIsNone(fetch.extract_title("<body><title>Late</title>"))
+
+    def test_title_is_cleaned_and_capped(self):
+        t = fetch.extract_title("<title>a\n\x00b‮c</title>")
+        self.assertEqual(t, "a bc")   # controls become spaces; the bidi mark just vanishes
+        self.assertLessEqual(len(fetch.extract_title("<title>" + "x" * 5000 + "</title>")), fetch.MAX_TITLE_CHARS)
+
+    def test_hyphen_suffix_only_for_known_sites_or_the_urls_own_brand(self):
+        self.assertEqual(fetch.clean_title("Spider-Man - No Way Home"), "Spider-Man - No Way Home")
+        self.assertEqual(fetch.clean_title("Rust - A language empowering everyone"), "Rust - A language empowering everyone")
+        self.assertEqual(fetch.clean_title("Cool post - Example Blog", brand="example blog"), "Cool post")
+        self.assertEqual(fetch.clean_title("Cool post - YouTube"), "Cool post")
+        self.assertEqual(fetch.clean_title("Cool post | Any Site"), "Cool post")
+
+    def test_skip_hosts_matches_bare_domain_too(self):
+        self.assertTrue(fetch.host_skipped("https://corp.example/x", ["*.corp.example"]))
+        self.assertTrue(fetch.host_skipped("https://WIKI.corp.example/x", ["*.CORP.example"]))
+        self.assertFalse(fetch.host_skipped("https://notcorp.example/x", ["*.corp.example"]))
+
+    def test_private_and_local_targets_refused(self):
+        for h in ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "[::1]", "printer.local", "x.internal"]:
+            self.assertTrue(fetch.is_private_host(h), h)
+        for h in ["example.com", "8.8.8.8", "youtube.com"]:
+            self.assertFalse(fetch.is_private_host(h), h)
+        cfg = config.defaults().data
+        self.assertIsNone(fetch.fetch_page("http://127.0.0.1:9/x", cfg))
+        self.assertIsNone(fetch.fetch_page("https://localhost/x", cfg))
+
+    def test_redirects_to_disallowed_targets_are_refused(self):
+        import urllib.error, urllib.request
+        handler = fetch._CheckedRedirects(["*.corp.example"])
+        req = urllib.request.Request("https://ok.example/a")
+        for target in ["https://wiki.corp.example/x", "http://127.0.0.1/x", "ftp://ok.example/f", "file:///etc/passwd"]:
+            with self.assertRaises(urllib.error.URLError, msg=target):
+                handler.redirect_request(req, None, 302, "Found", {}, target)
+
+    def test_oembed_json_that_is_not_an_object_is_ignored(self):
+        from unittest import mock
+        cfg = config.defaults().data
+        for body in [b"[1,2]", b"null", b'{"title": 5}', b"not json"]:
+            with mock.patch.object(fetch, "_get", side_effect=[("application/json", body), None]):
+                self.assertIsNone(fetch.fetch_page("https://youtu.be/xNAQ740Ahzs", cfg))
+
+
+class FieldBundleOnly(unittest.TestCase):
+    def test_url_mode_uses_the_cheap_query(self):
+        from unittest import mock
+        with mock.patch.object(field.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "com.hnc.Discord\n"
+            ctx = field.read_field(want_text=False)
+        self.assertEqual(ctx.bundle_id, "com.hnc.Discord")
+        self.assertNotIn("AXValue", run.call_args[0][0][-1])

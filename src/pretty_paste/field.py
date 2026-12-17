@@ -26,6 +26,9 @@ end tell
 '''
 
 
+_BUNDLE_ONLY = '''tell application "System Events" to get bundle identifier of first application process whose frontmost is true'''
+
+
 @dataclass
 class FieldContext:
     bundle_id: str | None = None
@@ -52,9 +55,13 @@ def parse_output(out: str) -> FieldContext:
     return ctx
 
 
-def read_field(timeout: float = 0.6) -> FieldContext:
+def read_field(want_text: bool = True, timeout: float = 0.6) -> FieldContext:
+    """Frontmost app's bundle id and, when want_text, the text around the caret.
+
+    The cheap bundle-id-only query is enough for url/title modes (Discord detection) and can't be slowed by a huge document.
+    """
     try:
-        out = subprocess.run(["osascript", "-e", _SCRIPT], capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(["osascript", "-e", _SCRIPT if want_text else _BUNDLE_ONLY], capture_output=True, text=True, timeout=timeout)
     except Exception:
         return FieldContext()
     if out.returncode != 0:

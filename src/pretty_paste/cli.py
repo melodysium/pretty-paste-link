@@ -43,11 +43,14 @@ def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "
         page_title, page_author = (page.title, page.author) if page else (None, None)
         d.notes["fetch_ms"] = round((time.monotonic() - t0) * 1000)
     if page_title:
-        d.page_title = fetch.clean_title(page_title)
+        d.page_title = fetch.clean_title(page_title, urls.brand_of(url))
         d.label, d.source = d.page_title, "title"
     if mode == "title":
         return d
 
+    if fetch.host_skipped(url, cfg["fetch"]["skip_hosts"]):
+        d.notes["llm_skipped"] = "host is in fetch.skip_hosts: not sent to a model"
+        return d
     req = llm.Request(url=url, heuristic=guess.label, page_title=page_title, page_author=page_author, before=before, after=after, app=app,
                       exclude_example_ids=exclude_example_ids)
     t0 = time.monotonic()
@@ -142,7 +145,8 @@ def _run(args: argparse.Namespace) -> int:
     # Gather context concurrently: frontmost app + text around the caret (osascript), and the page title (network).
     need_label = args.label is None and not cfg["label"]["empty_label"]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_field = None if args.no_context else pool.submit(field_mod.read_field)
+        want_text = mode == "llm" and cfg["context"]["read_field_text"] and cfg["llm"]["send_field_text"]
+        f_field = None if args.no_context else pool.submit(field_mod.read_field, want_text)
         f_title = pool.submit(fetch.fetch_page, url, cfg.data) if (need_label and mode != "url" and not args.no_fetch) else None
         ctx = f_field.result() if f_field else field_mod.FieldContext()
         page = f_title.result() if f_title else None

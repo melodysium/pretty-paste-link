@@ -18,7 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--write", action="store_true")
 args = ap.parse_args()
 
-cfg = config.load(env={"PRETTY_PASTE_CONFIG": ""}).data
+cfg = config.defaults().data
 cfg["fetch"]["timeout_seconds"] = 6
 path = ROOT / "examples" / "examples.jsonl"
 rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]

@@ -28,7 +28,7 @@ model = "haiku"             # claude_cli: alias or id; anthropic: a full model i
 # claude_command = "claude"
 # base_url = "http://localhost:11434/v1"      # openai_compatible (Ollama shown)
 # --- credentials (never put the key itself in this file) ------------------------------------
-api_key_env = "ANTHROPIC_API_KEY"
+# api_key_env = "MY_KEY_VAR"   # anthropic also tries ANTHROPIC_API_KEY; other providers only read what you name here
 # api_key_command = "security find-generic-password -s pretty-paste -w"
 # --- behaviour ---------------------------------------------------------------------------
 timeout_seconds = 1.0       # model call; on timeout the page title is used (worst case: fetch + model)
@@ -42,7 +42,8 @@ send_field_text = true      # text around the caret, when readable via Accessibi
 
 [fetch]
 timeout_seconds = 1.0       # page-title fetch; on timeout the URL guess is used
-# Hosts whose pages must never be requested or sent to a model (glob patterns).
+# Hosts that must never be requested and never sent to a model (glob patterns; "*.corp.com" also covers corp.com).
+# Hosts that resolve to private addresses are refused anyway, but only literal IPs and obvious local names are checked.
 skip_hosts = []
 
 [log]

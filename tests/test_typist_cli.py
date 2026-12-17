@@ -7,6 +7,13 @@ from unittest import mock
 
 from pretty_paste import cli, typist, urls
 
+import os
+import tempfile
+
+_EMPTY_CONFIG = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
+_EMPTY_CONFIG.close()
+os.environ["PRETTY_PASTE_CONFIG"] = _EMPTY_CONFIG.name   # hermetic: never read the developer's real config (or call a real model)
+
 
 class AppleScriptGeneration(unittest.TestCase):
     def test_paste_then_select_label(self):
@@ -111,10 +118,22 @@ class DryRun(unittest.TestCase):
         self.assertIn("llm_error", out["notes"])
 
 
+class ChooseLabelPrivacy(unittest.TestCase):
+    def test_skip_hosts_keeps_the_url_away_from_the_model(self):
+        from pretty_paste import config
+        cfg = config.defaults()
+        cfg.data["fetch"]["skip_hosts"] = ["*.corp.example"]
+        with mock.patch("pretty_paste.llm.predict") as predict:
+            d = cli.choose_label("https://wiki.corp.example/a-b", cfg, mode="llm", fetch_enabled=False)
+        predict.assert_not_called()
+        self.assertEqual((d.label, d.source), ("a b", "url"))
+        self.assertIn("llm_skipped", d.notes)
+
+
 class ChooseLabel(unittest.TestCase):
     def cfg(self):
         from pretty_paste import config
-        return config.load(env={"PRETTY_PASTE_CONFIG": ""})
+        return config.defaults()
 
     def test_title_mode_uses_cleaned_title(self):
         d = cli.choose_label("https://youtu.be/xNAQ740Ahzs", self.cfg(), mode="title", page_title="Outer Wilds - Bonk% - YouTube", fetch_enabled=False)
