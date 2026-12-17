@@ -164,14 +164,11 @@ class ExamplesFixture(unittest.TestCase):
                 self.assertIsNotNone(urls.parse_clipboard_url(r["url"]), r["id"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LabelHygiene(unittest.TestCase):
     def test_controls_become_spaces_and_invisibles_vanish(self):
         self.assertEqual(urls.clean_label("a\nb\x00c\x1bd\te"), "a b c d e")
         self.assertEqual(urls.clean_label("pay‮pal​﻿"), "paypal")
+        self.assertEqual(urls.clean_label("soft\u00adhyphen tag\U000E0041\U000E0042 mark\u200e"), "softhyphen tag mark")
         self.assertEqual(urls.clean_label("  spaced   out  "), "spaced out")
 
     def test_joiner_kept_for_emoji_and_length_capped(self):
@@ -205,3 +202,16 @@ class CaretExactness(unittest.TestCase):
         self.assertEqual(urls.grapheme_len("🏴\U000E0067\U000E0062\U000E007F"), 1)
         self.assertEqual(urls.grapheme_len("कि"), 1)
         self.assertEqual(urls.grapheme_len("a\r\nb"), 3)
+
+
+class DestinationHygiene(unittest.TestCase):
+    def test_control_and_format_chars_in_destination_are_percent_encoded(self):
+        self.assertEqual(urls.build_link("x", "https://e.com/a\x00b\u202ec").text, "[x](https://e.com/a%00b%E2%80%AEc)")
+
+    def test_entity_like_ampersand_stays_literal(self):
+        self.assertEqual(urls.build_link("x", "https://e.com/?a=1&amp;b=2").text, "[x](https://e.com/?a=1%26amp;b=2)")
+        self.assertEqual(urls.build_link("x", "https://e.com/?a=1&b=2").text, "[x](https://e.com/?a=1&b=2)")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -200,39 +200,47 @@ def _heuristic_guess(url: str, case: str) -> Guess:
 # --------------------------------------------------------------------------- label hygiene
 
 MAX_LABEL_CHARS = 100
-# Bidi controls, zero-width space/joiner-ish marks and BOM: invisible, and some reorder surrounding text.
-_INVISIBLE = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200B, 0x200C, 0x200E, 0x200F, 0x2060, 0xFEFF, 0x061C}
-
-
 def clean_label(text: str, max_chars: int = MAX_LABEL_CHARS) -> str:
     """Make untrusted label text (URL segments, page titles, model output) safe to paste into one line.
 
-    Control characters (newlines, NUL, ESC, ...) become spaces; bidi and zero-width characters are dropped;
-    whitespace is collapsed; the result is capped. U+200D (joiner) is kept so emoji sequences survive.
+    Control characters (newlines, NUL, ESC, ...) become spaces; every format character (bidi controls, zero-width marks,
+    soft hyphen, Unicode tag characters used for hidden text) is dropped except U+200D, which emoji sequences need;
+    whitespace is collapsed; the result is capped.
     """
     out = []
     for ch in text:
-        cp = ord(ch)
-        if cp in _INVISIBLE:
+        cat = unicodedata.category(ch)
+        if cat == "Cf" and ch != "\u200d":
             continue
-        out.append(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch)
+        out.append(" " if cat in ("Cc", "Zl", "Zp") else ch)
     cleaned = " ".join("".join(out).split())
     return cleaned[:max_chars].rstrip()
 
 
-def is_simple_text(text: str) -> bool:
-    """True when each code point is exactly one arrow-key step.
+# Code points that are always exactly one arrow-key step when they appear alone, and that never merge with a neighbour
+# *if the neighbour is also in this set*. Deliberately an allow-list: anything else (combining marks, jamo, Thai/Lao/Indic
+# vowel signs, halfwidth voiced marks, joiners, variation selectors, flags, skin tones, tags, line breaks, ...) can merge into
+# a single cluster, and guessing wrong selects the user's own text.
+_SIMPLE_RANGES = (
+    (0x20, 0x7E),        # ASCII printable
+    (0xA0, 0xAC), (0xAE, 0xFF),   # Latin-1 (no soft hyphen, no C1 controls)
+    (0x100, 0x2AF),      # Latin Extended, IPA (precomposed letters; combining marks live at 0x300)
+    (0x370, 0x3FF),      # Greek
+    (0x400, 0x482), (0x48A, 0x52F),   # Cyrillic (0x483-0x489 are combining)
+    (0x2010, 0x2027), (0x2030, 0x205E),   # general punctuation (no zero-width/bidi block)
+    (0x20A0, 0x20BF),    # currency
+    (0x2190, 0x23FF), (0x2500, 0x27BF),   # arrows, math, technical, box, shapes, dingbats (no VS16 needed to be one step)
+    (0x3000, 0x3038), (0x3041, 0x3096), (0x30A1, 0x30FF),   # CJK punctuation, hiragana, katakana (no 3099/309A combining)
+    (0x3400, 0x4DBF), (0x4E00, 0x9FFF),   # CJK ideographs
+    (0xAC00, 0xD7A3),    # precomposed Hangul syllables (jamo 0x1100-0x11FF are excluded)
+    (0xFF01, 0xFF5E),    # fullwidth ASCII (halfwidth katakana FF65-FF9F excluded)
+    (0x1F300, 0x1F3FA), (0x1F400, 0x1F64F), (0x1F680, 0x1F6FF), (0x1F900, 0x1FAFF),   # emoji (no skin tones, no flags)
+)
 
-    Combining marks, variation selectors, joiners, tag sequences, skin tones, regional indicators and line breaks can merge
-    with their neighbours into a single grapheme, and the counting here is only approximate for them. We never guess about
-    those: the caller declines to move the caret over text that isn't simple.
-    """
-    for ch in text:
-        cp = ord(ch)
-        if (unicodedata.category(ch) in ("Mn", "Mc", "Me", "Cc", "Cf", "Cs", "Co") or 0xFE00 <= cp <= 0xFE0F
-                or 0x1F3FB <= cp <= 0x1F3FF or 0x1F1E6 <= cp <= 0x1F1FF or 0xE0020 <= cp <= 0xE007F):
-            return False
-    return True
+
+def is_simple_text(text: str) -> bool:
+    """True only when every code point is in the allow-list above, i.e. one arrow-key step each."""
+    return all(any(lo <= ord(ch) <= hi for lo, hi in _SIMPLE_RANGES) for ch in text)
 
 
 # --------------------------------------------------------------------------- tracking parameters
@@ -294,6 +302,10 @@ def _safe_destination(url: str) -> str:
     """Make a URL safe to place inside ( ... ) of a Markdown inline link."""
     # A backslash before punctuation is an escape in CommonMark (even inside <...>), so `a\_b` would render as `a_b`.
     url = url.replace(" ", "%20").replace("<", "%3C").replace(">", "%3E").replace("\\", "%5C")
+    # Control and format characters (NUL, ESC, bidi overrides, ...) have no business in a pasted link: percent-encode them.
+    url = "".join("".join(f"%{b:02X}" for b in ch.encode("utf-8")) if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in url)
+    # Renderers decode entities in destinations (`&amp;` -> `&`); a literal ampersand that starts one must stay literal.
+    url = re.sub(r"&(?=#?[A-Za-z0-9]+;)", "%26", url)
     # Balanced parentheses are legal in CommonMark; unbalanced ones are not.
     depth = 0
     out = []
