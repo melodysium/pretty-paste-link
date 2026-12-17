@@ -39,7 +39,7 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
 | Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
 | Several modes at once, replacing the label in place (`mode = ["llm", "title", "url"]`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live in Firefox: the first version refused every replacement because Firefox reports a selection range one character longer than its text; after comparing the selected text instead, the maintainer reports it works |
-| Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
+| Reading the text around the caret (Accessibility API) | parser-tested; works for the maintainer in Firefox (macOS 26), not tried in other apps |
 | Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; the maintainer has seen the dialogs and the helper's notification path work; not verified: the helper started by Karabiner, a click after the helper has exited, a helper that dies before it says anything (now a fallback, untested live) |
 
 ## How it works
@@ -79,7 +79,7 @@ one (your text is never touched on a guess). Immediately before the keystrokes (
   it would have to look);
 - where the app reports a selection, it is the same range, in the same place, that the first paste left (checked right after
   that paste too, and the label is not replaced at all if the app disagrees with what we meant to select). When the app also reports
-  the selected *text*, that text must equal the label and the location must be unchanged, and the range's length is not compared: Firefox
+  the selected *text*, that text must equal the label and the location must be unchanged, and the range's length may exceed the label's by one unit and then has to stay the same: Firefox
   (seen live) reports a range one character longer than the text it selected, every time, so a length comparison alone refused every replacement there;
 - no key press or mouse click has happened since our last edit (system last-input time; mouse movement, scrolling and bare modifier
   presses do not count). Apps that report no selection at all (many Electron apps, Discord among them) are only protected by the
@@ -217,7 +217,7 @@ screen, so a screen share will show them. Set `[notify] methods = []` to turn th
 ## Logs, errors and notifications
 
 Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] file`) with its timings. **Errors are always logged**, even with
-`[log] enabled = false`, and are also announced as set in `[notify] methods`: `notification` (a macOS banner, the default),
+`[log] enabled = false`, and are also announced as set in `[notify] methods`: `notification` (a macOS notification posted by a small helper app, the default),
 `sound`, `dialog` (a window that takes keyboard focus: it can swallow what you type next, so it is not the default), `command`
 (your own program, with the text in `$PRETTY_PASTE_ERROR`) or `none`. The same error is announced at most once per
 `repeat_after_minutes` (0 by default: every time; set it to 30 to get one banner per half hour for the same error). Announced: a failed model call, a crash
