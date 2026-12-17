@@ -157,7 +157,8 @@ machine is in [Privacy](#privacy-what-llm-mode-sends-and-where). The providers:
 - `anthropic`: the Messages API directly. `openai_compatible`: any `/chat/completions` endpoint (OpenAI, a gateway, Ollama).
   Keys are never stored in the config: use `api_key_env` or `api_key_command` (for example a Keychain lookup).
 - `apple`: on-device Foundation Models via [helpers/apple-fm.swift](helpers/apple-fm.swift); run
-  `scripts/build-apple-helper.sh` once (it is never compiled on a keypress). No network and no key, but modest quality
+  `scripts/build-apple-helper.sh` once (it is never compiled on a keypress; the provider looks for `<cache_dir>/apple-fm`, so with a custom
+  `cache_dir` pass that path to the script or set `[llm] apple_helper`). No network and no key, but modest quality
   (below) and about 1.3 s warm.
 
 Keys are read only from what you configured for that provider (`api_key_command`, an explicitly named `api_key_env`, or, for
@@ -201,10 +202,12 @@ text read, `send_field_text = false` is the setting.
 
 Things stored on your machine, all in `cache_dir` (default `~/.cache/pretty-paste`):
 
-- **the log** (`log.enabled`, on by default; the newest `log.max_lines` lines are kept): the URL, the label, the page title and
-  what each mode answered. It holds the links you paste. It never holds text from around the caret. New files are readable
-  by you only;
-- `state.json` (only with `hop_out`) and the notification record (`notified.json`, error texts and times).
+- **the log** (`log.enabled`, on by default; the newest `log.max_lines` lines are kept): the full link as pasted (so the URL
+  with its query and fragment, unlike what the model gets), the label, the page title, the frontmost app's bundle id, the
+  timings, what each mode answered and any error text. The text it reads from around your caret is not written to it, but an
+  error message can quote what a provider says back (a `command` provider that prints its input on failure would echo that
+  text, which can include the surrounding text); error text is cut to 200 characters. The file is made readable by you only;
+- `state.json` (only with `hop_out`) and the notification record (`notified.json`, short error texts and times), also private to you.
 
 Error notifications show the first ~200 characters of an error message, which can quote a provider's reply; they appear on
 screen, so a screen share will show them. Set `[notify] methods = []` to turn them off (errors are still logged).
@@ -230,7 +233,7 @@ that. What was measured, on one machine (Apple silicon, Python 3.15, nothing typ
 
 | step | time |
 |---|---|
-| the `sh` launcher plus Python start-up, imports and config (a `--dry-run`, so no keystrokes) | 60 to 70 ms now, 90 to 140 ms before the changes below |
+| the `sh` launcher plus Python start-up, imports and config (a `--dry-run`, so no keystrokes) | about 80 ms now (the first run after a pause can be several times that), 90 to 140 ms before the changes below |
 | `pbpaste` (read the clipboard) | about 25 ms |
 | asking which app is in front | about 20 ms with `lsappinfo`; about 220 ms through System Events, which the first paste used to wait for |
 | waiting for you to let go of Cmd (and Shift) | **not measured**: it is however long your fingers take, and nothing is sent before it ends, because the arrow keys would combine with a held Cmd (Cmd+Left is "line start"). Each log line now records it |
@@ -286,7 +289,7 @@ src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdo
                             logfile.py (trimmed log) notify.py (error banners, sound, dialog, command)
                             modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
 config/                     config.toml, system-prompt.md
-helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh into <cache_dir>/ (~/.cache/pretty-paste/)
+helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste/apple-fm)
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
 examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
 scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
