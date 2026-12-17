@@ -186,7 +186,11 @@ class Orchestrate(unittest.TestCase):
 
         jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", None)}
         events, now = self.run_it(["llm", "title", "url"], jobs, show)
-        self.assertEqual(calls, [("url", False), ("title", True)])    # offered again, as the last label, when the model had nothing
+        # offered again, as the last label, when the model had nothing; the title may or may not arrive before that is known
+        # (the two jobs run in threads), in which case it is offered once more as a non-final label first
+        self.assertEqual(calls[0], ("url", False))
+        self.assertEqual(calls[-1], ("title", True))
+        self.assertLessEqual(set(calls[1:-1]), {("title", False)})
         self.assertEqual(now, "title")
 
     def test_a_skip_that_is_final_is_not_offered_again(self):
