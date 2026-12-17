@@ -116,7 +116,10 @@ def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "
                  exclude_example_ids: frozenset = frozenset()) -> Decision:
     """One mode, run to completion and synchronously (used by scripts/eval.py and tests); the hotkey itself runs the modes
     in parallel (see cli). A mode with no answer falls back to the URL guess and nothing else."""
-    (mode,) = parse_modes(mode)
+    parsed = parse_modes(mode)
+    if len(parsed) != 1:
+        raise ValueError(f"choose_label runs exactly one mode, got {mode!r}; the hotkey itself runs lists")
+    (mode,) = parsed
     guess = url_label(url, cfg) or ""
     d = Decision(label=guess, source="url", guess=guess)
     if mode == "url":

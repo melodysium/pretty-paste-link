@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import traceback
@@ -17,7 +18,7 @@ from pathlib import Path
 from . import activity
 from . import config as config_mod
 from . import field as field_mod
-from . import fetch, labeler, modes as modes_mod, typist, urls
+from . import fetch, labeler, llm, modes as modes_mod, typist, urls
 from .field import FieldContext
 from .labeler import Decision, Once, choose_label   # noqa: F401  (choose_label: used by scripts/eval.py and tests)
 from .modes import CONTINUE, DONE, DROPPED
@@ -25,6 +26,32 @@ from .modes import CONTINUE, DONE, DROPPED
 
 def _state_path() -> Path:
     return Path("~/.cache/pretty-paste/state.json").expanduser()
+
+
+def _active_path() -> Path:
+    return Path("~/.cache/pretty-paste/active").expanduser()
+
+
+def _claim() -> str:
+    """Mark this run as the newest hotkey press. Any run still waiting to replace a label sees that it has been superseded
+    and stops: a second press means the user has moved on (or is pasting again), whatever the input checks can see."""
+    token = f"{os.getpid()}-{time.time_ns()}"
+    path = _active_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".active.{os.getpid()}")
+        tmp.write_text(token)
+        os.replace(tmp, path)
+    except OSError:
+        traceback.print_exc(file=sys.stderr)
+    return token
+
+
+def _is_current(token: str) -> bool:
+    try:
+        return _active_path().read_text() == token
+    except OSError:
+        return False   # cannot tell: treat as superseded
 
 
 def _log(cfg: config_mod.Config, message: str) -> None:
@@ -65,11 +92,15 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:
                 traceback.print_exc(file=sys.stderr)
         return 1
+    finally:
+        llm.kill_outstanding()   # a model call abandoned by an early stop must not outlive the hotkey process
 
 
 def _run(args: argparse.Namespace) -> int:
     cfg = config_mod.load(args.config)
     t_start = time.monotonic()
+    listed_modes = modes_mod.parse_modes(args.mode if args.mode is not None else cfg["mode"])   # a bad list fails before anything is pasted
+    token = None if args.dry_run else _claim()
 
     clipboard = args.url if args.url is not None else typist.read_clipboard()
     url = urls.parse_clipboard_url(clipboard)
@@ -102,7 +133,7 @@ def _run(args: argparse.Namespace) -> int:
             pass
 
     need_label = args.label is None and not cfg["label"]["empty_label"]
-    modes = modes_mod.parse_modes(args.mode if args.mode is not None else cfg["mode"]) if need_label else []
+    modes = listed_modes if need_label else []
     notes: dict = {}
     want_text = "llm" in modes and cfg["context"]["read_field_text"] and cfg["llm"]["send_field_text"] and not args.no_context
 
@@ -116,7 +147,10 @@ def _run(args: argparse.Namespace) -> int:
         return fetch_once.wait() if fetch_once else None
 
     def llm_job():
-        ctx = (text_once.wait() if text_once else None) or FieldContext(bundle_id=bundle_once.peek().bundle_id if bundle_once and bundle_once.peek() else None)
+        ctx = text_once.wait() if text_once else None
+        if ctx is None or ctx.bundle_id is None:   # the text read failed or was off: the model still gets the app id if we have it
+            quick = bundle_once.peek() if bundle_once else None
+            ctx = FieldContext(bundle_id=quick.bundle_id if quick else None, before=ctx.before if ctx else "", after=ctx.after if ctx else "")
         return labeler.llm_label(url, cfg, page(), ctx, notes=notes)
 
     jobs = {
@@ -124,7 +158,8 @@ def _run(args: argparse.Namespace) -> int:
         "title": lambda: labeler.title_label(url, page()),
         "llm": llm_job,
     }
-    display = Display(url=url, cfg=cfg, args=args, clipboard=clipboard, bundle_once=bundle_once, dry=args.dry_run, state_file=state_file)
+    display = Display(url=url, cfg=cfg, args=args, clipboard=clipboard, bundle_once=bundle_once, dry=args.dry_run, state_file=state_file,
+                      current=(lambda: _is_current(token)) if token else (lambda: True))
 
     if args.label is not None:
         events, shown = [], None
@@ -160,28 +195,30 @@ def _run(args: argparse.Namespace) -> int:
 class Display:
     """Puts labels on screen: the first paste, then in-place replacements while nothing has moved."""
 
-    def __init__(self, *, url: str, cfg: config_mod.Config, args: argparse.Namespace, clipboard: str, bundle_once, dry: bool, state_file: Path):
+    def __init__(self, *, url: str, cfg: config_mod.Config, args: argparse.Namespace, clipboard: str, bundle_once, dry: bool,
+                 state_file: Path, current=lambda: True):
         self.url, self.cfg, self.args, self.clipboard, self.bundle_once, self.dry, self.state_file = url, cfg, args, clipboard, bundle_once, dry, state_file
+        self.current = current       # False once a newer hotkey press has superseded this run
         self.pasted = False
         self.label = ""
         self.report: dict = {}
         self.facts: dict = {}
         self.notes: dict = {}
         self.bundle: str | None = None
+        self.anchor = field_mod.Selection()   # what Accessibility said right after the first paste (location, length)
         self.baseline = 0.0
         self.selected = False       # the label is currently selected (else the caret is right after it)
         self.label_chars = 0
         self.expected_selection = 0  # UTF-16 units the Accessibility selection should have if nothing has moved
 
-    def show(self, mode: str, label: str, *, first: bool) -> str:
+    def show(self, mode: str, label: str, *, first: bool, final: bool = True) -> str:
         try:
-            return self._first(mode, label) if first else self._replace(mode, label)
-        except typist.KeystrokeError:
-            raise
-        except Exception:
+            return self._first(mode, label) if first else self._replace(mode, label, final)
+        except Exception as e:
             if first:
                 raise
             traceback.print_exc(file=sys.stderr)   # a failed upgrade must not undo or repeat the paste that already happened
+            self.notes["dropped"] = f"{mode}: {type(e).__name__}: {e}"
             return DROPPED
 
     def _first(self, mode: str, label: str) -> str:
@@ -199,7 +236,6 @@ class Display:
         else:
             self.facts = typist.execute(plan, settle_ms=tc["paste_settle_ms"], modifier_timeout_ms=tc["modifier_release_timeout_ms"],
                                         restore_text=self.clipboard if (tc["restore_clipboard"] and args.url is None) else None)
-            self.baseline = activity.last_input_time()
         self.pasted, self.label = True, label
         positioned = self.facts["arrows_sent"]
         self.selected = positioned and plan.select_left > 0
@@ -212,37 +248,69 @@ class Display:
         except Exception:
             traceback.print_exc(file=sys.stderr)
         replaceable = positioned and link.label_exact and 0 < link.label_len <= typist.MAX_ARROWS
+        if replaceable and args.no_context:
+            replaceable = False   # --no-context promises not to look at the frontmost app or field, and the checks need that
+        if replaceable and not self.dry:
+            try:
+                self.baseline = activity.last_input_time()
+                self.anchor = field_mod.read_selection()
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                replaceable = False
+            else:
+                if self.anchor.length is not None and self.anchor.length != self.expected_selection:
+                    self.notes["not_replaceable"] = "the app reports a different selection than the label we meant to select"
+                    replaceable = False
         return CONTINUE if replaceable else DONE
 
-    def _replace(self, mode: str, label: str) -> str:
+    def _guard(self, mode: str) -> bool:
+        """Is everything still exactly as we left it? Runs right before the keystrokes; any doubt (including a failed read)
+        means no. An app that never reports a selection (many Electron apps) is checked by app and activity only."""
+        def no(why: str) -> bool:
+            self.notes["dropped"] = f"{mode}: {why}"
+            return False
+        if not self.current():
+            return no("a newer hotkey press took over")
+        sel = field_mod.read_selection()
+        if self.bundle and sel.bundle_id != self.bundle:
+            return no("the frontmost app changed or could not be read")
+        if self.anchor.length is not None and (sel.length is None or sel.location != self.anchor.location or sel.length != self.expected_selection):
+            return no("the selection is not where it was left")
+        if not activity.untouched_since(self.baseline):
+            return no("a key or click happened since the last edit")
+        return True
+
+    def _replace(self, mode: str, label: str, final: bool) -> str:
         cfg, tc = self.cfg, self.cfg["typing"]
-        if not self.dry:
-            sel = field_mod.read_selection()
-            if self.bundle and sel.bundle_id and sel.bundle_id != self.bundle:
-                self.notes["dropped"] = f"{mode}: frontmost app changed"
-                return DROPPED
-            if sel.length is not None and sel.length != self.expected_selection:
-                self.notes["dropped"] = f"{mode}: the selection is not where it was left"
-                return DROPPED
-            if not activity.untouched_since(self.baseline):
-                self.notes["dropped"] = f"{mode}: a key or click happened since the last edit"
-                return DROPPED
         label = urls.clean_label(label)
+        if label == self.label:
+            return CONTINUE   # nothing to change: do not touch the document for it
+        if urls.parse_clipboard_url(label) is not None:
+            return CONTINUE   # many editors turn "paste a URL over selected text" into a link of their own
         m = urls.label_markup(label)
+        countable = m.exact and 0 < m.chars <= typist.MAX_ARROWS
+        if not countable and not final:
+            return CONTINUE   # it would end every later replacement; wait for a better one if one can still come
         plan = typist.plan_replace(m.text, m.exact, m.chars, old_selected=self.selected, old_len=self.label_chars,
                                    select_label=cfg["label"]["select_label"])
         if not self.dry:
-            if not typist.replace_label(plan, settle_ms=tc["paste_settle_ms"], modifier_timeout_ms=tc["modifier_release_timeout_ms"],
-                                        restore_text=self.clipboard if (tc["restore_clipboard"] and self.args.url is None) else None):
-                self.notes["dropped"] = f"{mode}: a modifier key was held"
+            ok = typist.replace_label(plan, guard=lambda: self._guard(mode), settle_ms=tc["paste_settle_ms"],
+                                      modifier_timeout_ms=tc["modifier_release_timeout_ms"],
+                                      restore_text=self.clipboard if (tc["restore_clipboard"] and self.args.url is None) else None)
+            if not ok:
+                self.notes.setdefault("dropped", f"{mode}: a modifier key was held")
                 return DROPPED
-            self.baseline = activity.last_input_time()
+            try:
+                self.baseline = activity.last_input_time()
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                countable = False   # cannot guard the next replacement: this one is the last
         self.label = label
         self.selected = plan.select_left > 0
         self.label_chars = m.chars
         self.expected_selection = m.utf16 if self.selected else 0
         self.report["final_plan"] = asdict(plan)
-        return CONTINUE if (m.exact and 0 < m.chars <= typist.MAX_ARROWS) else DONE
+        return CONTINUE if countable else DONE
 
 
 if __name__ == "__main__":

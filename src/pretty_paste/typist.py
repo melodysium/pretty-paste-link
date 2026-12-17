@@ -113,6 +113,20 @@ def plain_paste(settle_ms: int = 0) -> None:
     run_applescript('tell application "System Events" to keystroke "v" using command down')
 
 
+def _restore_clipboard(written: str, restore_text: str | None, settle: bool = True) -> None:
+    """Put the user's clipboard back, but only if it still holds what we wrote: a copy made meanwhile (a clipboard manager,
+    Universal Clipboard) must not be overwritten with the stale URL."""
+    if restore_text is None:
+        return
+    try:
+        if settle:
+            time.sleep(0.05)
+        if read_clipboard() == written:
+            write_clipboard(restore_text)
+    except Exception:   # must not mask a keystroke error, or turn a finished paste into a reported failure
+        traceback.print_exc(file=sys.stderr)
+
+
 def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> dict:
     """Paste the plan's text and place the caret. Returns facts for logging.
 
@@ -127,12 +141,8 @@ def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_tex
     try:
         run_applescript(applescript(plan, settle_ms))
     finally:
-        if restore_text is not None and plan.text:
-            try:
-                time.sleep(0.05)
-                write_clipboard(restore_text)
-            except Exception:   # must not mask the keystroke error, or turn a finished paste into a reported failure
-                traceback.print_exc(file=sys.stderr)
+        if plan.text:
+            _restore_clipboard(plan.text, restore_text)
     return {"modifiers_released": released, "arrows_sent": released and plan.lefts > 0}
 
 
@@ -146,18 +156,22 @@ def plan_replace(label_markup: str, label_exact: bool, label_chars: int, *, old_
     return Plan(text=label_markup, lefts=0, select_left=label_chars if select else 0, pre_select=0 if old_selected else old_len)
 
 
-def replace_label(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> bool:
-    """Paste over the old label. False (and nothing sent) when a modifier key is still held: the arrows would combine with it."""
+def replace_label(plan: Plan, *, guard, settle_ms: int, modifier_timeout_ms: int, restore_text: str | None) -> bool:
+    """Paste over the old label. False, with nothing typed, when a modifier key is still held (the arrows would combine with
+    it) or when `guard()` says the document is no longer as we left it.
+
+    The guard runs last: after the modifier wait and after the clipboard is loaded, immediately before the keystrokes, so
+    what it checked is as fresh as it can be (what remains is process start-up of osascript).
+    """
     if not wait_modifiers_released(modifier_timeout_ms):
         return False
     write_clipboard(plan.text)
+    sent = False
     try:
+        if not guard():
+            return False
+        sent = True
         run_applescript(applescript(plan, settle_ms))
+        return True
     finally:
-        if restore_text is not None:
-            try:
-                time.sleep(0.05)
-                write_clipboard(restore_text)
-            except Exception:
-                traceback.print_exc(file=sys.stderr)
-    return True
+        _restore_clipboard(plan.text, restore_text, settle=sent)
