@@ -5,6 +5,7 @@ Everything here is pure (no I/O) so it is instant and unit-testable.
 
 from __future__ import annotations
 
+import html.entities
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -204,13 +205,13 @@ def clean_label(text: str, max_chars: int = MAX_LABEL_CHARS) -> str:
     """Make untrusted label text (URL segments, page titles, model output) safe to paste into one line.
 
     Control characters (newlines, NUL, ESC, ...) become spaces; every format character (bidi controls, zero-width marks,
-    soft hyphen, Unicode tag characters used for hidden text) is dropped except U+200D, which emoji sequences need;
+    soft hyphen, Unicode tag characters used for hidden text) is dropped except U+200D (emoji sequences) and U+200C (spelling in Persian and Indic scripts);
     whitespace is collapsed; the result is capped.
     """
     out = []
     for ch in text:
         cat = unicodedata.category(ch)
-        if cat == "Cf" and ch != "\u200d":
+        if cat == "Cf" and ch not in ("\u200d", "\u200c"):
             continue
         out.append(" " if cat in ("Cc", "Zl", "Zp") else ch)
     cleaned = " ".join("".join(out).split())
@@ -230,7 +231,7 @@ _SIMPLE_RANGES = (
     (0x2010, 0x2027), (0x2030, 0x205E),   # general punctuation (no zero-width/bidi block)
     (0x20A0, 0x20BF),    # currency
     (0x2190, 0x23FF), (0x2500, 0x27BF),   # arrows, math, technical, box, shapes, dingbats (no VS16 needed to be one step)
-    (0x3000, 0x3038), (0x3041, 0x3096), (0x30A1, 0x30FF),   # CJK punctuation, hiragana, katakana (no 3099/309A combining)
+    (0x3000, 0x3029), (0x3030, 0x3038), (0x3041, 0x3096), (0x30A1, 0x30FF),   # CJK punctuation, hiragana, katakana (no 3099/309A combining)
     (0x3400, 0x4DBF), (0x4E00, 0x9FFF),   # CJK ideographs
     (0xAC00, 0xD7A3),    # precomposed Hangul syllables (jamo 0x1100-0x11FF are excluded)
     (0xFF01, 0xFF5E),    # fullwidth ASCII (halfwidth katakana FF65-FF9F excluded)
@@ -298,6 +299,10 @@ def _escape_label(label: str) -> str:
     return re.sub(r"([\\\[\]`<])", r"\\\1", label)
 
 
+def _is_entity(body: str) -> bool:
+    return body.startswith("#") or (body + ";") in html.entities.html5
+
+
 def _safe_destination(url: str) -> str:
     """Make a URL safe to place inside ( ... ) of a Markdown inline link."""
     # A backslash before punctuation is an escape in CommonMark (even inside <...>), so `a\_b` would render as `a_b`.
@@ -305,7 +310,8 @@ def _safe_destination(url: str) -> str:
     # Control and format characters (NUL, ESC, bidi overrides, ...) have no business in a pasted link: percent-encode them.
     url = "".join("".join(f"%{b:02X}" for b in ch.encode("utf-8")) if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in url)
     # Renderers decode entities in destinations (`&amp;` -> `&`); a literal ampersand that starts one must stay literal.
-    url = re.sub(r"&(?=#?[A-Za-z0-9]+;)", "%26", url)
+    # Only real entities (named, from the HTML5 table, or numeric): '&b;c=2' in a ';'-separated query is not one, and stays.
+    url = re.sub(r"&(?=(#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);)", lambda m: "%26" if _is_entity(m.group(1)) else "&", url)
     # Balanced parentheses are legal in CommonMark; unbalanced ones are not.
     depth = 0
     out = []

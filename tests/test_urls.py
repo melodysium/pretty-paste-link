@@ -204,9 +204,27 @@ class CaretExactness(unittest.TestCase):
         self.assertEqual(urls.grapheme_len("a\r\nb"), 3)
 
 
+class AllowListInvariants(unittest.TestCase):
+    def test_no_allowed_code_point_combines_or_is_invisible(self):
+        import unicodedata
+        for lo, hi in urls._SIMPLE_RANGES:
+            for cp in range(lo, hi + 1):
+                ch = chr(cp)
+                self.assertFalse(unicodedata.category(ch).startswith("M") or unicodedata.combining(ch)
+                                 or unicodedata.category(ch) in ("Cf", "Cc", "Zl", "Zp"), hex(cp))
+
+    def test_zwnj_survives_label_cleaning(self):
+        self.assertEqual(urls.clean_label("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"), "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645")
+        self.assertFalse(urls.is_simple_text("a\u200cb"))
+
+
 class DestinationHygiene(unittest.TestCase):
     def test_control_and_format_chars_in_destination_are_percent_encoded(self):
         self.assertEqual(urls.build_link("x", "https://e.com/a\x00b\u202ec").text, "[x](https://e.com/a%00b%E2%80%AEc)")
+
+    def test_only_real_entities_are_encoded(self):
+        self.assertEqual(urls.build_link("x", "https://e.com/?a=1&b;c=2").text, "[x](https://e.com/?a=1&b;c=2)")
+        self.assertEqual(urls.build_link("x", "https://e.com/?a=1&copy;x&#38;y").text, "[x](https://e.com/?a=1%26copy;x%26#38;y)")
 
     def test_entity_like_ampersand_stays_literal(self):
         self.assertEqual(urls.build_link("x", "https://e.com/?a=1&amp;b=2").text, "[x](https://e.com/?a=1%26amp;b=2)")
