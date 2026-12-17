@@ -5,9 +5,10 @@ usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~32.0M tokens (30.5M cache reads
 ---
 
 > **Disclaimer: this project is fully vibe coded.** Claude (via Claude Code) wrote all of the code, tests and docs here, and
-> the maintainer who directed it has not reviewed the code themself. Its unit tests pass, but **the part that pastes and
-> moves the cursor in a real app (the keystroke path) has not been run live yet**, and the Karabiner rules are not
-> installed anywhere yet. Read the source before you rely on it. Bug reports and pull requests are welcome.
+> the maintainer who directed it has not reviewed the code themself. Its unit tests pass (with every keystroke, clipboard and
+> input query stubbed), and the maintainer has tried the basic paste in real apps and reports it working pretty well, but
+> **there has been no systematic live testing, and the in-place label replacement (several modes at once) has not been run live
+> at all**. Read the source before you rely on it. Bug reports and pull requests are welcome.
 
 # pretty-paste
 
@@ -35,8 +36,9 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Cautious tracking-parameter stripping (opt-in) | built; unit tested |
 | Failure safety: crash falls back to a plain paste; clipboard always restored; labels sanitized; fetches bounded | built; unit tested; reviewed by a read-only subagent |
 | Eval harness against the maintainer's real labels | built (results below) |
-| Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; **not installed** |
-| **Live typing into an app** (paste, arrow keys, label selection, timing) | **not tested** |
+| Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
+| Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
+| Several modes at once, replacing the label in place (`mode = "llm, title, url"`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; **not run live** |
 | Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
 
 ## How it works
@@ -56,14 +58,31 @@ for Cmd/Shift/Option/Ctrl to be released first.
 |---|---|---|
 | `url` (default) | the URL alone: the last path segment as words, or site + kind for opaque ids ("YouTube video", "Spotify track", "xkcd 3338", "my-repo PR 42") | instant, offline |
 | `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout |
-| `llm` | a model that sees the URL, page title and channel, and the text before and after the caret | plus model latency; falls back to `title`, then `url`, on any failure or timeout |
+| `llm` | a model that sees the URL, the page title and channel, and the text before and after the caret | the same page fetch as `title`, then the model call |
+
+`mode` is a priority list, comma-separated (`mode = "llm, title, url"`) or a TOML array (`mode = ["llm", "title", "url"]`), and all
+listed modes start at once. The first answer is pasted immediately; whenever a mode that is *earlier* in the list answers, it replaces
+the label in place. With `"llm, title, url"` you get the URL guess instantly, then the page title when the fetch returns, then the
+model's label when it does. A mode with no answer (timeout, failure, no title) is skipped. If no listed mode answers, the plain URL
+guess is pasted. Rules, checked when the config loads: each mode at most once, and nothing after `url` (it always answers
+instantly, so a later mode could never be shown). `llm` always includes the page fetch (a model that has read the title does much
+better), so it shares the fetch with `title` and starts its call when that finishes; `--no-fetch` and `fetch.skip_hosts` still
+switch the fetch off, and a skipped host never reaches the model.
+
+A replacement happens only while it is safe: nothing is typed, clicked or pressed after the last edit (checked with the
+system's last-input time for key presses and mouse clicks), the same app is in front, and, where the app reports it, the
+selection is still exactly the label. Otherwise that label and everything after it are dropped and your text is left alone.
+A replacement needs the old label to be countable (see "known limits"); if it is not, the first label stands. The label is
+re-selected after each replacement when `select_label` is on, otherwise the caret stays just after it. There is a small gap
+between the check and the keystrokes (about 0.1 s); if you type inside it, your first characters may land in the old label.
 
 Timeouts are configurable (1 s each by default) and enforced as hard wall-clock limits by the caller (plus a small grace: 0.3 s for the
-fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. The worst case in `llm` mode
-is therefore roughly 3 s: a slow fetch, then a slow model. **CAPS+Cmd+Shift+V** wraps the destination
+fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. In `llm` mode the model
+call starts after the fetch, so the slowest case is roughly 3 s and the process stays alive that long (only when the model is slow, and
+it exits as soon as no pending mode could beat what is on screen). **CAPS+Cmd+Shift+V** wraps the destination
 in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
 An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link; it assumes you typed over the
-selected label (if the label is still selected, press Right once more).
+selected label (if the label is still selected, press Right once more). A second press also ends any pending replacement.
 
 ## Quick start (nothing here touches your Karabiner configuration)
 
@@ -110,7 +129,7 @@ instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{e
 ### Choosing a provider (and what leaves your machine)
 
 In `llm` mode the model is sent: the URL's scheme, host and path (never the query, fragment or credentials, where tokens
-live; a path can still contain an id, so use `skip_hosts` for anything private), the page title and channel, up to about 400 characters of text on each side of the caret
+live; a path can still contain an id, so use `skip_hosts` for anything private), the page title and channel (the fetch is part of this mode, so the model's host is also contacted by this tool, unless `--no-fetch` or `skip_hosts` says otherwise), up to about 400 characters of text on each side of the caret
 (`send_field_text = false` keeps your surrounding prose out), and the ~12 few-shot examples from `examples/examples.jsonl`.
 `fetch.skip_hosts` makes matching hosts (internal wikis, say) neither requested nor sent to a model at all. Page fetches
 refuse redirects to skipped hosts, non-http(s) schemes and literal private addresses, but resolve no DNS, so a public name
@@ -168,6 +187,7 @@ fetches pages, using the titles saved in the examples file.
 ```
 bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
 src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+                            modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
 config/                     config.toml, system-prompt.md
 helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh into ~/.cache/pretty-paste/
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely

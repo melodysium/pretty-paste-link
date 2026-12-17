@@ -2,10 +2,14 @@
 # Only keys you set are overridden; everything else falls back to the built-in defaults
 # (see src/pretty_paste/config.py for the full list).
 
-# What produces the display text:
-#   "url"   : instant guess from the URL alone (default; no network)
-#   "title" : fetch the page and use its title (falls back to the URL guess)
-#   "llm"   : ask a model (falls back to title, then URL guess)
+# What produces the display text: one mode, or a comma-separated priority list ("llm, title, url").
+#   "url"   : instant guess from the URL alone (default; no network). Nothing may be listed after it.
+#   "title" : the page's title (one web fetch)
+#   "llm"   : ask a model. It always sees the page title too, so it waits for the same web fetch.
+# With a list, every mode starts at once. The first answer is pasted straight away; whenever a mode that is *earlier* in the
+# list answers, it replaces the label in place, unless you have typed, clicked or switched apps by then (then nothing more
+# changes). So "llm, title, url" shows the URL guess instantly, then the page title, then the model's label.
+# The in-place replacement needs the label to be selectable: it is skipped for labels the tool cannot count exactly.
 mode = "url"
 
 [url]
@@ -31,17 +35,16 @@ model = "haiku"             # claude_cli: alias or id; anthropic: a full model i
 # api_key_env = "MY_KEY_VAR"   # anthropic also tries ANTHROPIC_API_KEY; other providers only read what you name here
 # api_key_command = "security find-generic-password -s pretty-paste -w"
 # --- behaviour ---------------------------------------------------------------------------
-timeout_seconds = 1.0       # model call; on timeout the page title is used (worst case: fetch + model)
+timeout_seconds = 1.0       # model call (it starts after the page fetch); on timeout this mode just has no answer
 max_tokens = 40
 temperature = 0.2
 system_prompt_file = "system-prompt.md"   # edit this file to change the instructions
 examples_file = "../examples/examples.jsonl"   # fills {{examples}} in the prompt
 max_examples = 12
-send_page_title = true
 send_field_text = true      # text around the caret, when readable via Accessibility
 
 [fetch]
-timeout_seconds = 1.0       # page-title fetch; on timeout the URL guess is used
+timeout_seconds = 1.0       # page fetch (shared by title and llm); on timeout those modes have no page title
 # Hosts that must never be requested and never sent to a model (glob patterns; "*.corp.com" also covers corp.com).
 # Hosts that resolve to private addresses are refused anyway, but only literal IPs and obvious local names are checked.
 skip_hosts = []
