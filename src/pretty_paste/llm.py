@@ -131,25 +131,38 @@ def sanitize(raw: str, max_len: int = 100) -> str | None:
 
 _children: set = set()
 _children_lock = threading.Lock()
+_closed = False
+
+
+def reopen() -> None:
+    """Allow child processes again (each hotkey run starts open; kill_outstanding closes it at the end)."""
+    global _closed
+    with _children_lock:
+        _closed = False
 
 
 def kill_outstanding() -> None:
-    """Kill any model/key child still running (the hotkey process is about to exit and its timers die with it)."""
+    """Kill any model/key child still running and refuse to start new ones: the hotkey process is about to exit and its
+    timers die with it, so an abandoned job thread must not be able to leave a child behind."""
+    global _closed
     with _children_lock:
-        procs = list(_children)
-    for proc in procs:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        _closed = True
+        for proc in list(_children):
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
 
 
 def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> subprocess.CompletedProcess:
     """A child with a timeout can hang on grandchildren holding the pipes; run it in its own process group and kill the group.
     `cmd` is a shell string (shell=True) or an argv list (shell=False)."""
-    proc = subprocess.Popen(cmd, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True)
     with _children_lock:
+        if _closed:
+            raise RuntimeError("shutting down: not starting a new child process")
+        proc = subprocess.Popen(cmd, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
         _children.add(proc)
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
