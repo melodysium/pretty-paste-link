@@ -5,6 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
 from pretty_paste import cli, typist, urls
 
 import os

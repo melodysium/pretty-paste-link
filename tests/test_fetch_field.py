@@ -164,7 +164,7 @@ class FetchHardening(unittest.TestCase):
 class FieldBundleOnly(unittest.TestCase):
     def test_url_mode_uses_the_cheap_query(self):
         from unittest import mock
-        with mock.patch.object(field.subprocess, "run") as run:
+        with mock.patch.object(field, "frontmost_bundle_id", return_value=None), mock.patch.object(field.subprocess, "run") as run:
             run.return_value.returncode = 0
             run.return_value.stdout = "com.hnc.Discord\n"
             ctx = field.read_field(want_text=False)

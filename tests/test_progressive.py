@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
 from pretty_paste import activity, cli, config, fetch, field, typist, urls
 from pretty_paste.modes import CONTINUE, DONE, DROPPED, SKIPPED
 
@@ -289,15 +290,16 @@ class TypistPieces(unittest.TestCase):
 class Supersession(unittest.TestCase):
     def test_a_newer_claim_supersedes_an_older_one(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.object(cli, "_active_path", return_value=Path(td) / "active"):
-            first = cli._claim()
-            self.assertTrue(cli._is_current(first))
-            second = cli._claim()
-            self.assertFalse(cli._is_current(first))
-            self.assertTrue(cli._is_current(second))
+            cfg = config.defaults()
+            first = cli._claim(cfg)
+            self.assertTrue(cli._is_current(first, cfg))
+            second = cli._claim(cfg)
+            self.assertFalse(cli._is_current(first, cfg))
+            self.assertTrue(cli._is_current(second, cfg))
 
     def test_an_unreadable_claim_counts_as_superseded(self):
         with tempfile.TemporaryDirectory() as td, mock.patch.object(cli, "_active_path", return_value=Path(td) / "missing"):
-            self.assertFalse(cli._is_current("x"))
+            self.assertFalse(cli._is_current("x", config.defaults()))
 
 
 class ChildCleanup(unittest.TestCase):
