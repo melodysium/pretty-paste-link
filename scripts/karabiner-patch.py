@@ -10,7 +10,7 @@ writes --out); it never modifies the live file unless you pass --apply (which ke
   scripts/karabiner-patch.py --diff               # unified diff vs the current file
   scripts/karabiner-patch.py --apply              # edit in place (Karabiner reloads immediately!)
 """
-import argparse, difflib, json, re, shutil, sys
+import argparse, difflib, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,9 +64,23 @@ def main():
     patched = text_patch(original, json.loads(args.rules.read_text())["rules"])
 
     if args.apply:
-        shutil.copy2(args.target, str(args.target) + ".bak")
-        args.target.write_text(patched)
-        print(f"patched {args.target} (backup: {args.target}.bak)", file=sys.stderr)
+        if patched == original:
+            print("nothing to do: the rules are already present (no backup written, file untouched)", file=sys.stderr)
+            return
+        real = Path(os.path.realpath(args.target))      # dotfile setups symlink karabiner.json: replace the real file, keep the link
+        bak = real.with_name(real.name + ".bak")
+        shutil.copy2(real, bak)
+        # Karabiner reloads the moment the file changes: write a temp file and rename so it never sees a partial file.
+        fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=".karabiner-patch-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(patched)
+            shutil.copymode(real, tmp)
+            os.replace(tmp, real)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+        print(f"patched {real} (backup: {bak})", file=sys.stderr)
     elif args.out:
         args.out.write_text(patched)
     elif args.diff:

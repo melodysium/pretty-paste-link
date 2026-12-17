@@ -13,7 +13,7 @@
                         "modifiers": { "mandatory": ["command", "shift"] }
                     },
                     "to": [
-                        { "shell_command": "\"$HOME/.local/bin/pretty-paste\" --no-embed 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste\" && \"$HOME/.local/bin/pretty-paste\" --no-embed 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
                     ],
                     "type": "basic"
                 }
@@ -31,7 +31,7 @@
                         "modifiers": { "mandatory": ["command"] }
                     },
                     "to": [
-                        { "shell_command": "\"$HOME/.local/bin/pretty-paste\" 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste\" && \"$HOME/.local/bin/pretty-paste\" 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
                     ],
                     "type": "basic"
                 }
