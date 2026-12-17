@@ -80,6 +80,109 @@ class LogFile(unittest.TestCase):
             self.assertIn("an error", cfg.log_path.read_text())
 
 
+class LogFileRobustness(unittest.TestCase):
+    def test_a_trim_never_leaves_an_empty_file_and_cuts_to_the_new_length(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "log"
+            for i in range(5):
+                logfile.append(p, f"{i}" * 50, 4)
+            sizes = []
+            real = os.ftruncate
+            with mock.patch.object(logfile.os, "ftruncate", side_effect=lambda fd, n: (sizes.append(os.fstat(fd).st_size), real(fd, n))[1]):
+                logfile.append(p, "new", 4)
+            self.assertGreater(sizes[0], 0)   # the content was already rewritten when the cut happened
+            self.assertEqual(p.read_text().splitlines()[-1], "new")
+            self.assertEqual(len(p.read_text().splitlines()), 4)
+
+    def test_a_runaway_record_is_bounded_and_an_old_loose_mode_is_tightened(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "log"
+            p.write_text("old\n")
+            os.chmod(p, 0o644)
+            logfile.append(p, "x" * 200000, 10)
+            self.assertLess(p.stat().st_size, logfile.MAX_RECORD_CHARS + 100)
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+
+    def test_never_trimming_does_not_read_the_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "log"
+            p.write_text("a\nb")
+            with mock.patch.object(logfile.os, "pread", wraps=os.pread) as pr:
+                logfile.append(p, "c", 0)
+            self.assertTrue(all(c.args[1] == 1 for c in pr.call_args_list))   # only the last byte was looked at
+            self.assertEqual(p.read_text().splitlines(), ["a", "b", "c"])
+
+    def test_a_log_that_cannot_be_written_never_raises(self):
+        cfg = cfg_in("/proc/definitely/not/writable")
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            logfile.write(cfg, "x")
+            cfg.data["log"]["max_lines"] = "not a number"
+            logfile.write(cfg, "x")
+
+    def test_private_write_is_atomic_and_private(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "d" / "f.json"
+            logfile.private_write(p, "{}")
+            self.assertEqual((p.read_text(), stat.S_IMODE(p.stat().st_mode)), ("{}", 0o600))
+            self.assertEqual([x.name for x in p.parent.iterdir()], ["f.json"])
+
+
+class ErrorText(unittest.TestCase):
+    def test_a_timeout_never_quotes_the_command_line(self):
+        import subprocess
+        from pretty_paste import llm
+        e = subprocess.TimeoutExpired(["claude", "-p", "--system-prompt", "SECRET PROMPT" * 500], 5.0)
+        self.assertEqual(llm.describe_error(e), "TimeoutExpired: timed out after 5 s")
+        e = subprocess.TimeoutExpired("curl -H 'Authorization: Bearer sk-secret' https://x", 5.0)
+        self.assertNotIn("sk-secret", llm.describe_error(e))
+        self.assertNotIn("sk-secret", llm.describe_error(subprocess.CalledProcessError(2, "curl -H 'Authorization: Bearer sk-secret'")))
+
+    def test_other_errors_are_one_capped_line(self):
+        from pretty_paste import llm
+        text = llm.describe_error(RuntimeError("a\nb " + "z" * 1000))
+        self.assertTrue(text.startswith("RuntimeError: a b zzz"))
+        self.assertLessEqual(len(text), len("RuntimeError: ") + llm.MAX_ERROR_CHARS)
+        self.assertNotIn("\n", text)
+
+    def test_predict_records_a_timeout_in_the_short_form(self):
+        from pretty_paste import llm
+        cfg = config.defaults()
+        cfg.data["llm"].update(provider="command", command="sleep 30", timeout_seconds=0.2)
+        req = llm.Request(url="https://example.com/a")
+        self.assertIsNone(llm.predict(req, cfg))
+        self.assertEqual(req.extras["llm_error"], "TimeoutExpired: timed out after 0.2 s")
+
+
+class ConfigValues(unittest.TestCase):
+    def load(self, text):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
+            f.write(text)
+        self.addCleanup(os.unlink, f.name)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            return config.load(Path(f.name)), err.getvalue()
+
+    def test_values_of_the_wrong_type_fall_back_with_a_message(self):
+        cfg, err = self.load('cache_dir = ""\n[notify]\nmethods = 3\nrepeat_after_minutes = "soon"\n[log]\nmax_lines = true\nfile = 5\n')
+        self.assertEqual(cfg["cache_dir"], config.DEFAULTS["cache_dir"])   # (the harness points the default at a scratch dir)
+        self.assertEqual(cfg["notify"]["methods"], config.DEFAULTS["notify"]["methods"])
+        self.assertEqual((cfg["notify"]["repeat_after_minutes"], cfg["log"]["max_lines"], cfg["log"]["file"]), (30, 1000, ""))
+        for name in ("cache_dir", "notify.methods", "notify.repeat_after_minutes", "log.max_lines", "log.file"):
+            self.assertIn(name, err)
+
+    def test_a_single_method_name_is_a_list_of_one(self):
+        cfg, err = self.load('[notify]\nmethods = "sound"\n')
+        self.assertEqual((cfg["notify"]["methods"], err), (["sound"], ""))
+
+    def test_the_apple_helper_follows_cache_dir_and_its_error_says_where(self):
+        from pretty_paste import llm
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td)
+            cfg.data["llm"].update(provider="apple")
+            req = llm.Request(url="https://example.com/a")
+            self.assertIsNone(llm.predict(req, cfg))
+            self.assertIn(str(Path(td) / "apple-fm"), req.extras["llm_error"])
+
+
 class Announcements(unittest.TestCase):
     def setUp(self):
         self.spawned = []
@@ -141,6 +244,26 @@ class Announcements(unittest.TestCase):
             unwritable = cfg_in("/proc/definitely/not/writable", notify={"methods": ["notification"]})
             with mock.patch("sys.stderr", new_callable=io.StringIO):
                 notify.report_error(unwritable, "model", "x")   # must not raise
+
+    def test_numbers_do_not_defeat_the_de_duplication(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            notify.report_error(cfg, "crash", "Boom at 0x7f3a91 line 12", now=100.0)
+            notify.report_error(cfg, "crash", "Boom at 0x7c0211 line 99", now=101.0)
+            self.assertEqual(len(self.spawned), 1)
+
+    def test_a_clock_set_back_does_not_silence_an_error_forever(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            notify.report_error(cfg, "crash", "x", now=10_000_000.0)
+            notify.report_error(cfg, "crash", "x", now=1000.0)
+            self.assertEqual(len(self.spawned), 2)
+
+    def test_nul_bytes_cannot_stop_the_banner(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            notify.report_error(cfg, "crash", "a\x00b")
+        self.assertEqual(self.spawned[0][0][-2], "ab")
 
     def test_long_messages_are_cut_to_one_short_line(self):
         with tempfile.TemporaryDirectory() as td:

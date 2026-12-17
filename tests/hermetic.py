@@ -4,6 +4,7 @@ Without it, a test that makes the code report an error would write to the real l
 macOS notification. (This happened once: two "Could not update the label" banners from a test run.)
 """
 import atexit
+import os
 import shutil
 import tempfile
 
@@ -23,3 +24,10 @@ def _never_really_spawn(argv, env=None):
 
 
 notify._spawn = _never_really_spawn
+
+# Never read the developer's own config either (an explicit --config still wins, as it should).
+if "PRETTY_PASTE_CONFIG" not in os.environ:
+    _empty = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
+    _empty.close()
+    atexit.register(os.unlink, _empty.name)
+    os.environ["PRETTY_PASTE_CONFIG"] = _empty.name
