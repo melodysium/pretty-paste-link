@@ -62,6 +62,17 @@ def _short_path(path) -> str:
 
 
 SETTINGS_HINT = "System Settings > Notifications > pretty-paste-notify > Allow Notifications"
+NOT_BUILT = "the notification helper is not built (run scripts/build-notify-helper.sh)"
+DENIED = f"macOS has notifications turned off for pretty-paste-notify ({SETTINGS_HINT})"
+
+
+def _existing_config(cfg):
+    """The config file as an absolute path (the helper and `open` run elsewhere), or None when there is none on disk."""
+    path = config_file(cfg)
+    if not path:
+        return None
+    path = Path(path).expanduser().resolve()
+    return path if path.is_file() else None
 _detached: list = []
 HELPER_WAIT_S = 3.0   # how long the hotkey process waits to hear whether the helper could post (the paste is long done by then)
 
@@ -77,7 +88,13 @@ def _helper_says(argv: list[str], timeout: float = HELPER_WAIT_S) -> str | None:
         if not ready:
             return None
         line = proc.stdout.readline().decode("utf-8", errors="replace").strip()
-        return line or None
+        if line:
+            return line
+        try:   # the pipe closed without a word: the helper died before it could say anything (a bad signature, a crash)
+            code = proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            return None
+        return f"error: the helper exited with {code} before saying anything"
     finally:
         proc.stdout.close()   # the helper ignores a closed pipe; we need only its first line
 
@@ -87,18 +104,19 @@ def _try_notification(cfg, message: str) -> str | None:
     could not be shown, for the dialog that takes its place."""
     helper = helper_path(cfg)
     if not helper:
-        return "the notification helper is not built (run scripts/build-notify-helper.sh)"
+        return NOT_BUILT
     argv = [str(helper), "--message", message, "--subtitle", f"Details: {_short_path(cfg.log_path)}"]
     if cfg.log_path.is_file():
         argv += ["--log", str(cfg.log_path)]
-    if config_file(cfg) and Path(config_file(cfg)).is_file():
-        argv += ["--config", str(config_file(cfg))]
+    conf = _existing_config(cfg)
+    if conf:
+        argv += ["--config", str(conf)]
     try:
         said = _helper_says(argv)
     except Exception as e:
         return f"the notification helper could not start ({type(e).__name__})"
     if said == "denied":
-        return f"macOS has notifications turned off for pretty-paste-notify ({SETTINGS_HINT})"
+        return DENIED
     if said and said.startswith("error"):
         return f"the notification helper failed ({_one_line(said)})"
     return None
@@ -109,11 +127,11 @@ def _dialog(cfg, message: str, fyi: str | None = None) -> None:
     nc = cfg["notify"]
     secs = max(1, int(nc["dialog_seconds"]))
     log = cfg.log_path if cfg.log_path.is_file() else None
-    conf = Path(config_file(cfg)) if config_file(cfg) and Path(config_file(cfg)).is_file() else None
+    conf = _existing_config(cfg)
     if fyi:
         message = f"{message}\n\nFYI: the notification could not be shown: {fyi}. This dialog is shown instead."
     helper = helper_path(cfg)
-    if fyi and helper and "turned off" in fyi:
+    if fyi == DENIED and helper:
         # four buttons (OK, Show log, Open config, Notification settings): AppleScript's dialog stops at three, so the helper shows it
         argv = [str(helper), "--alert", "--message", message, "--settings", "--wait", str(secs)]
         if log:
@@ -139,7 +157,7 @@ def _dialog(cfg, message: str, fyi: str | None = None) -> None:
 
 def _announce(cfg, kind: str, message: str) -> None:
     nc = cfg["notify"]
-    methods = list(nc["methods"])
+    methods = list(dict.fromkeys(nc["methods"]))   # a method listed twice runs once
     fyi = None
     if "notification" in methods:   # first, because when it cannot be shown the dialog takes its place (with the reason)
         try:

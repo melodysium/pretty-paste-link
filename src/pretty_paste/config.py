@@ -88,7 +88,7 @@ DEFAULTS: dict = {
     },
     # What to do, besides writing the log, when something goes wrong while you are using the hotkey.
     "notify": {
-        # Any of: "notification" (a macOS banner), "sound", "dialog" (a window that takes focus: it can swallow what you type next),
+        # Any of: "notification" (a macOS notification with actions; needs the helper from scripts/build-notify-helper.sh, else a dialog is shown), "sound", "dialog" (a window that takes focus: it can swallow what you type next),
         # "command" (your own program: gets the text in $PRETTY_PASTE_ERROR and the kind in $PRETTY_PASTE_ERROR_KIND), "none".
         "methods": ["notification"],
         "repeat_after_minutes": 0,    # 0 = announce every time; N = the same error is announced again only after N minutes (it is always logged)
