@@ -67,7 +67,7 @@ def _error_config(args: argparse.Namespace) -> config_mod.Config:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="pretty-paste", description=__doc__)
+    ap = argparse.ArgumentParser(prog="pretty-paste-link", description=__doc__)
     ap.add_argument("--config", type=Path, help="config file (default: see config.py)")
     ap.add_argument("--mode", help="override config mode: one of url, title, llm, or a comma-separated priority list such as \"llm, title, url\"")
     ap.add_argument("--url", help="use this instead of the clipboard")
@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
     try:
         return _run(args)
     except Exception as e:
-        traceback.print_exc(file=sys.stderr)  # Karabiner's rule appends stderr to ~/.cache/pretty-paste/stderr.log
+        traceback.print_exc(file=sys.stderr)  # Karabiner's rule appends stderr to ~/.cache/pretty-paste-link/stderr.log
         if not args.dry_run and not typist.attempted_paste:
             try:
                 typist.wait_modifiers_released(1000)
@@ -202,7 +202,7 @@ def _run(args: argparse.Namespace) -> int:
     except Exception:
         traceback.print_exc(file=sys.stderr)
     if notes.get("llm_error"):
-        print(f"pretty-paste: model call failed: {notes['llm_error']}", file=sys.stderr)
+        print(f"pretty-paste-link: model call failed: {notes['llm_error']}", file=sys.stderr)
         notify.report_error(cfg, "model", f"Model call failed: {notes['llm_error']}")
     return 0
 

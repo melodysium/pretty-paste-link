@@ -22,7 +22,7 @@ from pathlib import Path
 from . import logfile
 
 KNOWN = ("notification", "sound", "dialog", "command", "none")
-TITLE = "pretty-paste"
+TITLE = "pretty-paste-link"
 MAX_CHARS = 220
 
 
@@ -41,12 +41,12 @@ def _osascript(statement: str, message: str, *extra: str) -> list[str]:
     return ["osascript", "-e", "on run argv", "-e", statement, "-e", "end run", "--", message, TITLE, *extra]
 
 
-HELPER_NAME = "pretty-paste-notify.app"
+HELPER_NAME = "pretty-paste-link-notify.app"
 
 
 def helper_path(cfg):
     """The compiled notification helper (scripts/build-notify-helper.sh), or None when it has not been built."""
-    exe = cfg.cache_dir / HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
+    exe = cfg.cache_dir / HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-link-notify"
     return exe if exe.is_file() else None
 
 
@@ -61,9 +61,9 @@ def _short_path(path) -> str:
     return "~" + p[len(home):] if p.startswith(home + "/") else p
 
 
-SETTINGS_HINT = "System Settings > Notifications > pretty-paste-notify > Allow Notifications"
+SETTINGS_HINT = "System Settings > Notifications > pretty-paste-link-notify > Allow Notifications"
 NOT_BUILT = "the notification helper is not built (run scripts/build-notify-helper.sh)"
-DENIED = f"macOS has notifications turned off for pretty-paste-notify ({SETTINGS_HINT})"
+DENIED = f"macOS has notifications turned off for pretty-paste-link-notify ({SETTINGS_HINT})"
 
 
 def _existing_config(cfg):
@@ -180,9 +180,9 @@ def _announce(cfg, kind: str, message: str) -> None:
                     dialog_done = True
             elif method == "command":
                 if nc["command"]:
-                    _spawn(["/bin/sh", "-c", nc["command"]], env={**os.environ, "PRETTY_PASTE_ERROR": message, "PRETTY_PASTE_ERROR_KIND": kind})
+                    _spawn(["/bin/sh", "-c", nc["command"]], env={**os.environ, "PRETTY_PASTE_LINK_ERROR": message, "PRETTY_PASTE_LINK_ERROR_KIND": kind})
             elif method != "none":
-                print(f"pretty-paste: unknown notify method {method!r} (known: {', '.join(KNOWN)})", file=sys.stderr)
+                print(f"pretty-paste-link: unknown notify method {method!r} (known: {', '.join(KNOWN)})", file=sys.stderr)
         except Exception:
             traceback.print_exc(file=sys.stderr)   # a broken notifier must not break the paste, or hide the error it was announcing
 
@@ -209,8 +209,8 @@ def _due(cfg, key: str, now: float) -> bool:
 
 
 def announce_test(cfg) -> None:
-    """`pretty-paste --test-notify`: run the configured announcements once, without logging or de-duplication."""
-    _announce(cfg, "test", "This is a test of pretty-paste's error announcements.")
+    """`pretty-paste-link --test-notify`: run the configured announcements once, without logging or de-duplication."""
+    _announce(cfg, "test", "This is a test of pretty-paste-link's error announcements.")
 
 
 def report_error(cfg, kind: str, message: str, *, now: float | None = None) -> None:

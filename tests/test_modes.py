@@ -2,8 +2,8 @@ import threading
 import unittest
 from unittest import mock
 
-from pretty_paste import modes
-from pretty_paste.modes import CONTINUE, DONE, DROPPED, orchestrate, parse_modes
+from pretty_paste_link import modes
+from pretty_paste_link.modes import CONTINUE, DONE, DROPPED, orchestrate, parse_modes
 
 
 class Parse(unittest.TestCase):
@@ -173,7 +173,7 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(seen, [("url", False), ("title", False), ("llm", True)])
 
     def test_a_skipped_label_stays_eligible_until_nothing_better_can_come(self):
-        from pretty_paste.modes import SKIPPED
+        from pretty_paste_link.modes import SKIPPED
         g = Gates("title", "llm")
         calls = []
 
@@ -194,7 +194,7 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(now, "title")
 
     def test_a_skip_that_is_final_is_not_offered_again(self):
-        from pretty_paste.modes import SKIPPED
+        from pretty_paste_link.modes import SKIPPED
         g = Gates("title", "llm")
         calls = []
 
@@ -213,7 +213,7 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(now, "url")
 
     def test_after_a_final_skip_the_next_best_answer_is_still_offered(self):
-        from pretty_paste.modes import SKIPPED
+        from pretty_paste_link.modes import SKIPPED
         g = Gates("title", "llm")
         calls = []
 
@@ -231,7 +231,7 @@ class Orchestrate(unittest.TestCase):
         self.assertEqual(now, "title")
 
     def test_a_held_back_label_is_offered_one_last_time_when_the_limit_hits(self):
-        from pretty_paste.modes import SKIPPED
+        from pretty_paste_link.modes import SKIPPED
         hang = threading.Event()
         calls = []
 
@@ -295,7 +295,7 @@ class Orchestrate(unittest.TestCase):
 class StructuredDefault(unittest.TestCase):
     def test_the_default_and_the_committed_config_are_arrays(self):
         import tomllib
-        from pretty_paste import config
+        from pretty_paste_link import config
         self.assertIsInstance(config.DEFAULTS["mode"], list)
         with open(config.REPO_ROOT / "config" / "config.toml", "rb") as f:
             self.assertIsInstance(tomllib.load(f)["mode"], list)

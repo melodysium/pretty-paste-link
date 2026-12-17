@@ -1,6 +1,6 @@
 import unittest
 
-from pretty_paste import fetch, field, config
+from pretty_paste_link import fetch, field, config
 
 
 class TitleExtraction(unittest.TestCase):

@@ -1,8 +1,8 @@
 """Configuration: built-in defaults, overridden by a TOML file.
 
 Search order for the file (first that exists wins):
-  1. $PRETTY_PASTE_CONFIG
-  2. ~/.config/pretty-paste/config.toml
+  1. $PRETTY_PASTE_LINK_CONFIG
+  2. ~/.config/pretty-paste-link/config.toml
   3. <repo>/config/config.toml  (the checked-in defaults)
 """
 
@@ -16,10 +16,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULTS: dict = {
-    # Where pretty-paste keeps its own files: the log, the "newest press" marker, hop-out state, the notification de-duplication
+    # Where pretty-paste-link keeps its own files: the log, the "newest press" marker, hop-out state, the notification de-duplication
     # record and the optional Apple helper. Must be absolute or start with "~". (The Karabiner rule's own stderr.log, a last
-    # resort for crashes before this file is read, stays at ~/.cache/pretty-paste/stderr.log: the rule cannot read this file.)
-    "cache_dir": "~/.cache/pretty-paste",
+    # resort for crashes before this file is read, stays at ~/.cache/pretty-paste-link/stderr.log: the rule cannot read this file.)
+    "cache_dir": "~/.cache/pretty-paste-link",
     # A priority list (a TOML array such as ["llm", "title", "url"]; a comma-separated string still works). All listed modes run at once; the label on screen is
     # always the answer of the earliest listed mode that has arrived, replaced in place as better ones come in.
     #   url   : instant guess from the URL alone (nothing may be listed after it)
@@ -53,7 +53,7 @@ DEFAULTS: dict = {
     "fetch": {
         "timeout_seconds": 1.0,   # page-title fetch; on timeout the URL guess is used
         "max_bytes": 262144,
-        "user_agent": "pretty-paste/0.1 (+local hotkey tool)",
+        "user_agent": "pretty-paste-link/0.1 (+local hotkey tool)",
         "skip_hosts": [],          # glob patterns, e.g. ["*.example-corp.com"]: never requested, never sent to a model
     },
     "context": {
@@ -68,7 +68,7 @@ DEFAULTS: dict = {
         "claude_command": "claude",
         "base_url": "",            # openai_compatible only, e.g. http://localhost:11434/v1
         "api_key_env": "",         # name of an env var holding the key; anthropic also tries ANTHROPIC_API_KEY, others never default
-        "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste -w`
+        "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste-link -w`
         "command": "",             # provider=command: reads JSON request on stdin, prints the label
         "timeout_seconds": 5.0,   # model call; on timeout this mode has no answer (the model starts after the page fetch, so fetch + model)
         "max_tokens": 40,
@@ -83,13 +83,13 @@ DEFAULTS: dict = {
     # Errors are written even when the log is disabled.
     "log": {
         "enabled": True,
-        "file": "",                # "" = <cache_dir>/pretty-paste.log
+        "file": "",                # "" = <cache_dir>/pretty-paste-link.log
         "max_lines": 1000,         # the oldest lines are dropped as new ones are appended; 0 = never trim
     },
     # What to do, besides writing the log, when something goes wrong while you are using the hotkey.
     "notify": {
         # Any of: "notification" (a macOS notification with actions; needs the helper from scripts/build-notify-helper.sh, else a dialog is shown), "sound", "dialog" (a window that takes focus: it can swallow what you type next),
-        # "command" (your own program: gets the text in $PRETTY_PASTE_ERROR and the kind in $PRETTY_PASTE_ERROR_KIND), "none".
+        # "command" (your own program: gets the text in $PRETTY_PASTE_LINK_ERROR and the kind in $PRETTY_PASTE_LINK_ERROR_KIND), "none".
         "methods": ["notification"],
         "repeat_after_minutes": 0,    # 0 = announce every time; N = the same error is announced again only after N minutes (it is always logged)
         "sound_file": "/System/Library/Sounds/Basso.aiff",
@@ -112,9 +112,9 @@ def _merge(base: dict, over: dict) -> dict:
 def find_config_path(env: dict | None = None) -> Path | None:
     env = os.environ if env is None else env
     candidates = []
-    if env.get("PRETTY_PASTE_CONFIG"):
-        candidates.append(Path(env["PRETTY_PASTE_CONFIG"]).expanduser())
-    candidates.append(Path("~/.config/pretty-paste/config.toml").expanduser())
+    if env.get("PRETTY_PASTE_LINK_CONFIG"):
+        candidates.append(Path(env["PRETTY_PASTE_LINK_CONFIG"]).expanduser())
+    candidates.append(Path("~/.config/pretty-paste-link/config.toml").expanduser())
     candidates.append(REPO_ROOT / "config" / "config.toml")
     for c in candidates:
         if c.is_file():
@@ -139,7 +139,7 @@ class Config:
     def log_path(self) -> Path:
         name = self.data["log"]["file"]
         if not name:
-            return self.cache_dir / "pretty-paste.log"
+            return self.cache_dir / "pretty-paste-link.log"
         p = Path(name).expanduser()
         return p if p.is_absolute() else self.cache_dir / p
 
@@ -171,7 +171,7 @@ def load(path: Path | None = None, env: dict | None = None) -> Config:
             raw = tomllib.load(f)
         if "send_page_title" in raw.get("llm", {}):
             import sys
-            print(f"pretty-paste: {path}: llm.send_page_title is no longer an option (the model always gets the page title); "
+            print(f"pretty-paste-link: {path}: llm.send_page_title is no longer an option (the model always gets the page title); "
                   "use fetch.skip_hosts or --no-fetch to keep a page away from it", file=sys.stderr)
         data = _merge(DEFAULTS, raw)
     cfg = Config(copy.deepcopy(data), path)
@@ -184,7 +184,7 @@ def _sanitize(data: dict) -> None:
     import sys
 
     def fallback(where: str, got) -> None:
-        print(f"pretty-paste: ignoring {where} = {got!r}: using the default", file=sys.stderr)
+        print(f"pretty-paste-link: ignoring {where} = {got!r}: using the default", file=sys.stderr)
 
     for section in ("log", "notify"):   # `notify = "x"` would replace the whole table
         if not isinstance(data[section], dict):

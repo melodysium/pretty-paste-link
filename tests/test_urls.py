@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from pretty_paste import urls
+from pretty_paste_link import urls
 
 ROOT = Path(__file__).resolve().parents[1]
 

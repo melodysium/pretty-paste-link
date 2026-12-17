@@ -11,12 +11,12 @@ from pathlib import Path
 from unittest import mock
 
 from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
-from pretty_paste import activity, cli, config, fetch, field, typist, urls
-from pretty_paste.modes import CONTINUE, DONE, DROPPED, SKIPPED
+from pretty_paste_link import activity, cli, config, fetch, field, typist, urls
+from pretty_paste_link.modes import CONTINUE, DONE, DROPPED, SKIPPED
 
 _EMPTY = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
 _EMPTY.close()
-os.environ["PRETTY_PASTE_CONFIG"] = _EMPTY.name
+os.environ["PRETTY_PASTE_LINK_CONFIG"] = _EMPTY.name
 
 
 class Args:
@@ -304,7 +304,7 @@ class Supersession(unittest.TestCase):
 
 class ChildCleanup(unittest.TestCase):
     def test_kill_outstanding_ends_a_running_model_process(self):
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         self.addCleanup(llm.reopen)
         out = {}
         t = threading.Thread(target=lambda: out.setdefault("r", llm._run_shell("sleep 30", None, 30)), daemon=True)
@@ -327,7 +327,7 @@ class ChildCleanup(unittest.TestCase):
 
 class ChainsThroughTheOrchestrator(Typing):
     def run_chain(self, modes, answers, **display_kw):
-        from pretty_paste import modes as modes_mod
+        from pretty_paste_link import modes as modes_mod
         d = make_display(**display_kw)
         gates = {m: threading.Event() for m in modes}
 
@@ -552,7 +552,7 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(os.unlink, f.name)
         patches = [mock.patch.object(fetch, "fetch_page", return_value=fetch_result)]
         if predict is not None:
-            patches.append(mock.patch("pretty_paste.llm.predict", side_effect=predict))
+            patches.append(mock.patch("pretty_paste_link.llm.predict", side_effect=predict))
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -584,7 +584,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_one_fetch_serves_title_and_llm(self):
         with mock.patch.object(fetch, "fetch_page", return_value=fetch.Page("T")) as fp, \
-             mock.patch("pretty_paste.llm.predict", return_value="M"):
+             mock.patch("pretty_paste_link.llm.predict", return_value="M"):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 cli.main(["--dry-run", "--url", "https://example.com/x", "--mode", "llm, title, url"])
@@ -601,7 +601,7 @@ class EndToEnd(unittest.TestCase):
             f.write('[fetch]\nskip_hosts = ["example.com"]\n')
         self.addCleanup(os.unlink, f.name)
         with mock.patch.object(fetch, "_get", side_effect=lambda *a, **k: called.append("fetch")) as g, \
-             mock.patch("pretty_paste.llm.predict", side_effect=lambda req, cfg: called.append("model") or "M"):
+             mock.patch("pretty_paste_link.llm.predict", side_effect=lambda req, cfg: called.append("model") or "M"):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 cli.main(["--dry-run", "--config", f.name, "--url", "https://example.com/some-post", "--mode", "llm, title, url"])

@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from pretty_paste import cli, config, deadline
+from pretty_paste_link import cli, config, deadline
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -37,7 +37,7 @@ class CallerEnforcesLimits(unittest.TestCase):
         self.assertIn("llm_error", d.notes)
 
     def test_hung_fetch_does_not_block(self):
-        from pretty_paste import fetch
+        from pretty_paste_link import fetch
         cfg = config.defaults()
         cfg.data["fetch"]["timeout_seconds"] = 0.2
         original = fetch.fetch_page
@@ -55,7 +55,7 @@ class EvalReachesTheProvider(unittest.TestCase):
     def test_llm_mode_calls_the_configured_command(self):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1")
         with tempfile.TemporaryDirectory() as td:
-            env["PRETTY_PASTE_CONFIG"] = str(Path(td) / "empty.toml")
+            env["PRETTY_PASTE_LINK_CONFIG"] = str(Path(td) / "empty.toml")
             out = subprocess.run(
                 [sys.executable, "-B", str(ROOT / "scripts" / "eval.py"), "--mode", "llm", "--provider", "command",
                  "--command", "echo STUBLABEL", "--only", "xkcd", "--json"],

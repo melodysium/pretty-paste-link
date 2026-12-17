@@ -1,6 +1,6 @@
 """Has the user typed, pressed a key or clicked since a moment ago? (Read-only: asks the system how long ago the last one was.)
 
-pretty-paste may swap the label for a better one a moment after the first paste. That is only safe while the selection
+pretty-paste-link may swap the label for a better one a moment after the first paste. That is only safe while the selection
 is still where we left it, so any key press or mouse click since our last edit means "hands off". Mouse movement and
 scrolling do not move the caret and are ignored; modifier keys alone are ignored too.
 """

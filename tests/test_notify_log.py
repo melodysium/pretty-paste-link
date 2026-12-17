@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
-from pretty_paste import cli, config, field, logfile, notify
+from pretty_paste_link import cli, config, field, logfile, notify
 
 real_helper_says = hermetic.REAL_HELPER_SAYS   # the unpatched function (hermetic.py replaces the attribute)
 
@@ -32,12 +32,12 @@ class Defaults(unittest.TestCase):
         self.assertEqual(hermetic.REAL_NOTIFY_METHODS, ["notification"])   # the harness blanks the live default for every test
 
     def test_cache_dir_defaults_to_the_home_cache_and_moves_everything_with_it(self):
-        raw = config.Config({**config.DEFAULTS, "cache_dir": "~/.cache/pretty-paste"}, None)
-        self.assertEqual(raw.cache_dir, Path.home() / ".cache" / "pretty-paste")
-        self.assertEqual(raw.log_path, Path.home() / ".cache" / "pretty-paste" / "pretty-paste.log")
+        raw = config.Config({**config.DEFAULTS, "cache_dir": "~/.cache/pretty-paste-link"}, None)
+        self.assertEqual(raw.cache_dir, Path.home() / ".cache" / "pretty-paste-link")
+        self.assertEqual(raw.log_path, Path.home() / ".cache" / "pretty-paste-link" / "pretty-paste-link.log")
         with tempfile.TemporaryDirectory() as td:
             moved = cfg_in(td)
-            self.assertEqual(moved.log_path, Path(td) / "pretty-paste.log")
+            self.assertEqual(moved.log_path, Path(td) / "pretty-paste-link.log")
             self.assertEqual(cli._active_path(moved), Path(td) / "active")
             self.assertEqual(cli._state_path(moved), Path(td) / "state.json")
             moved.data["log"]["file"] = "other.log"            # a bare name lives in the cache dir
@@ -132,7 +132,7 @@ class LogFileRobustness(unittest.TestCase):
 class ErrorText(unittest.TestCase):
     def test_a_timeout_never_quotes_the_command_line(self):
         import subprocess
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         e = subprocess.TimeoutExpired(["claude", "-p", "--system-prompt", "SECRET PROMPT" * 500], 5.0)
         self.assertEqual(llm.describe_error(e), "TimeoutExpired: timed out after 5 s")
         e = subprocess.TimeoutExpired("curl -H 'Authorization: Bearer sk-secret' https://x", 5.0)
@@ -140,14 +140,14 @@ class ErrorText(unittest.TestCase):
         self.assertNotIn("sk-secret", llm.describe_error(subprocess.CalledProcessError(2, "curl -H 'Authorization: Bearer sk-secret'")))
 
     def test_other_errors_are_one_capped_line(self):
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         text = llm.describe_error(RuntimeError("a\nb " + "z" * 1000))
         self.assertTrue(text.startswith("RuntimeError: a b zzz"))
         self.assertLessEqual(len(text), len("RuntimeError: ") + llm.MAX_ERROR_CHARS)
         self.assertNotIn("\n", text)
 
     def test_predict_records_a_timeout_in_the_short_form(self):
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         cfg = config.defaults()
         cfg.data["llm"].update(provider="command", command="sleep 30", timeout_seconds=0.2)
         req = llm.Request(url="https://example.com/a")
@@ -182,7 +182,7 @@ class ConfigValues(unittest.TestCase):
         self.assertEqual((cfg["notify"]["methods"], err), (["sound"], ""))
 
     def test_the_apple_helper_follows_cache_dir_and_its_error_says_where(self):
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td)
             cfg.data["llm"].update(provider="apple")
@@ -203,7 +203,7 @@ class Announcements(unittest.TestCase):
         self.addCleanup(q.stop)
 
     def build_helper(self, td):
-        exe = Path(td) / notify.HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-notify"
+        exe = Path(td) / notify.HELPER_NAME / "Contents" / "MacOS" / "pretty-paste-link-notify"
         exe.parent.mkdir(parents=True, exist_ok=True)
         exe.write_text("")
         return exe
@@ -226,8 +226,8 @@ class Announcements(unittest.TestCase):
             kinds = [a[0] if a[0] != "/bin/sh" else "command" for a, _ in self.spawned]
             self.assertEqual(kinds, ["afplay", "osascript", "command"])
             self.assertIn("giving up after 7", " ".join(self.spawned[1][0]))
-            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_ERROR"], "boom")
-            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_ERROR_KIND"], "crash")
+            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_LINK_ERROR"], "boom")
+            self.assertEqual(self.spawned[2][1]["PRETTY_PASTE_LINK_ERROR_KIND"], "crash")
             record = json.loads(cfg.log_path.read_text().split(" ", 1)[1])
             self.assertEqual(record, {"error": "crash", "message": "boom"})
 
@@ -332,7 +332,7 @@ class Announcements(unittest.TestCase):
         self.assertIn("Model call failed: auth", text)
         self.assertIn("FYI", text)
         self.assertIn("turned off", text)
-        self.assertIn("Notifications > pretty-paste-notify", text)   # where to fix it
+        self.assertIn("Notifications > pretty-paste-link-notify", text)   # where to fix it
 
     def test_a_missing_helper_falls_back_to_a_plain_dialog_that_says_to_build_it(self):
         with tempfile.TemporaryDirectory() as td:
@@ -427,7 +427,7 @@ class Announcements(unittest.TestCase):
                 f.write(f'cache_dir = "{td}"\n[notify]\nmethods = ["sound"]\n')
             self.addCleanup(os.unlink, f.name)
             self.assertEqual(cli.main(["--test-notify", "--config", f.name]), 0)
-            self.assertFalse((Path(td) / "pretty-paste.log").exists())
+            self.assertFalse((Path(td) / "pretty-paste-link.log").exists())
         self.assertEqual(self.spawned[0][0][0], "afplay")
 
     def test_the_default_announces_every_time(self):
@@ -479,13 +479,13 @@ class WiredIntoTheHotkey(unittest.TestCase):
         self.addCleanup(q.stop)
 
     def test_a_failed_model_call_is_reported_not_just_printed(self):
-        from pretty_paste import typist
+        from pretty_paste_link import typist
         with tempfile.TemporaryDirectory() as td, tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
             f.write(f'cache_dir = "{td}"\n')
         self.addCleanup(os.unlink, f.name)
         with mock.patch.object(cli.typist, "execute", return_value={"modifiers_released": True, "arrows_sent": False}), \
-             mock.patch("pretty_paste.llm.predict", side_effect=lambda req, cfg: req.extras.update(llm_error="RuntimeError: Failed to authenticate") or None), \
-             mock.patch("pretty_paste.fetch.fetch_page", return_value=None), \
+             mock.patch("pretty_paste_link.llm.predict", side_effect=lambda req, cfg: req.extras.update(llm_error="RuntimeError: Failed to authenticate") or None), \
+             mock.patch("pretty_paste_link.fetch.fetch_page", return_value=None), \
              mock.patch.object(typist, "read_clipboard", return_value="https://example.com/x"), \
              mock.patch.object(cli, "_claim", return_value="t"), mock.patch.object(cli, "_is_current", return_value=True), \
              mock.patch("sys.stderr", new_callable=io.StringIO) as err:
@@ -495,7 +495,7 @@ class WiredIntoTheHotkey(unittest.TestCase):
         self.assertEqual(self.reported, [("model", "Model call failed: RuntimeError: Failed to authenticate")])
 
     def test_a_crash_is_reported_after_the_fallback_paste(self):
-        from pretty_paste import typist
+        from pretty_paste_link import typist
         order = []
         with mock.patch.object(cli, "_run", side_effect=ValueError("bad mode")), \
              mock.patch.object(typist, "wait_modifiers_released"), \
@@ -515,7 +515,7 @@ class WiredIntoTheHotkey(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
             f.write("this is = not [valid toml")
         self.addCleanup(os.unlink, f.name)
-        from pretty_paste import typist
+        from pretty_paste_link import typist
         with mock.patch.object(typist, "wait_modifiers_released"), mock.patch.object(typist, "plain_paste"), \
              mock.patch("sys.stderr", new_callable=io.StringIO):
             self.assertEqual(cli.main(["--config", f.name]), 1)

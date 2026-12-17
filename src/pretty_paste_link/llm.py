@@ -284,7 +284,7 @@ def _apple(system: str, user: str, lc: dict) -> str:
 
 def ensure_apple_helper(path: str | Path | None = None) -> Path:
     """The compiled helper must already exist: compiling takes seconds and must never happen on a hotkey press."""
-    exe = Path(path or "~/.cache/pretty-paste/apple-fm").expanduser()
+    exe = Path(path or "~/.cache/pretty-paste-link/apple-fm").expanduser()
     if not exe.is_file():
         raise RuntimeError(f"apple helper not built at {exe}: run scripts/build-apple-helper.sh once (pass that path to it, or set [llm] apple_helper)")
     return exe

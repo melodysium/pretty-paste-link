@@ -3,7 +3,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from pretty_paste import config, llm
+from pretty_paste_link import config, llm
 
 
 def make_cfg(**llm_over):

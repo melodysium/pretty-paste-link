@@ -6,14 +6,14 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from tests import hermetic  # noqa: F401  (first: keeps the tests away from the real cache, log and notifications)
-from pretty_paste import cli, typist, urls
+from pretty_paste_link import cli, typist, urls
 
 import os
 import tempfile
 
 _EMPTY_CONFIG = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
 _EMPTY_CONFIG.close()
-os.environ["PRETTY_PASTE_CONFIG"] = _EMPTY_CONFIG.name   # hermetic: never read the developer's real config (or call a real model)
+os.environ["PRETTY_PASTE_LINK_CONFIG"] = _EMPTY_CONFIG.name   # hermetic: never read the developer's real config (or call a real model)
 
 
 class AppleScriptGeneration(unittest.TestCase):
@@ -121,10 +121,10 @@ class DryRun(unittest.TestCase):
 
 class ChooseLabelPrivacy(unittest.TestCase):
     def test_skip_hosts_keeps_the_url_away_from_the_model(self):
-        from pretty_paste import config
+        from pretty_paste_link import config
         cfg = config.defaults()
         cfg.data["fetch"]["skip_hosts"] = ["*.corp.example"]
-        with mock.patch("pretty_paste.llm.predict") as predict:
+        with mock.patch("pretty_paste_link.llm.predict") as predict:
             d = cli.choose_label("https://wiki.corp.example/a-b", cfg, mode="llm", fetch_enabled=False)
         predict.assert_not_called()
         self.assertEqual((d.label, d.source), ("a b", "url"))
@@ -133,7 +133,7 @@ class ChooseLabelPrivacy(unittest.TestCase):
 
 class ChooseLabel(unittest.TestCase):
     def cfg(self):
-        from pretty_paste import config
+        from pretty_paste_link import config
         return config.defaults()
 
     def test_title_mode_uses_cleaned_title(self):
@@ -142,9 +142,9 @@ class ChooseLabel(unittest.TestCase):
 
     def test_llm_mode_uses_the_model_and_otherwise_the_url_guess_only(self):
         cfg = self.cfg()
-        with mock.patch("pretty_paste.llm.predict", return_value="Model Label"):
+        with mock.patch("pretty_paste_link.llm.predict", return_value="Model Label"):
             self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", page_title="T", fetch_enabled=False).label, "Model Label")
-        with mock.patch("pretty_paste.llm.predict", return_value=None):
+        with mock.patch("pretty_paste_link.llm.predict", return_value=None):
             # a single mode never borrows another: list "llm, title, url" for that
             self.assertEqual(cli.choose_label("https://e.com/a-b", cfg, mode="llm", page_title="T", fetch_enabled=False).label, "a b")
 
@@ -153,7 +153,7 @@ class ChooseLabel(unittest.TestCase):
         def fake_predict(req, cfg):
             seen["title"] = req.page_title
             return "L"
-        with mock.patch("pretty_paste.llm.predict", side_effect=fake_predict):
+        with mock.patch("pretty_paste_link.llm.predict", side_effect=fake_predict):
             cli.choose_label("https://e.com/a-b", self.cfg(), mode="llm", page_title="Fetched Title", fetch_enabled=False)
         self.assertEqual(seen["title"], "Fetched Title")
 

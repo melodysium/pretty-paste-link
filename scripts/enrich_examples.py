@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pretty_paste import config, fetch  # noqa: E402
+from pretty_paste_link import config, fetch  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--write", action="store_true")

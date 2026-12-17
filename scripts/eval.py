@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pretty_paste import cli, config, fetch  # noqa: E402
+from pretty_paste_link import cli, config, fetch  # noqa: E402
 
 
 def fold(s: str) -> str:
@@ -65,7 +65,7 @@ def main():
         rows = [r for r in rows if r["id"] in args.only.split(",")]
 
     if args.export_batch:
-        from pretty_paste import llm
+        from pretty_paste_link import llm
         args.export_batch.mkdir(parents=True, exist_ok=True)
         for k in (0, 1):
             fold = [r for i, r in enumerate(rows) if i % 2 == k]
