@@ -93,12 +93,17 @@ def clean_title(title: str, brand: str | None = None) -> str:
 
 
 def _norm_host(host: str) -> str:
-    """Lowercase, no trailing dot, punycode: so 'Wiki.Corp.com.' and 'wiki.corp.com' compare equal."""
-    host = host.strip().lower().rstrip(".")
+    """Lowercase, punycode, no trailing dot: so 'Wiki.Corp.com.' and 'wiki.corp.com' compare equal.
+
+    IDNA runs first because it turns the alternate full stops (U+3002, U+FF0E, U+FF61) into ASCII dots, which
+    must then be stripped like any other trailing dot ('localhost\u3002' connects to localhost).
+    """
+    host = host.strip().lower()
     try:
-        return host.encode("idna").decode("ascii")
+        host = host.encode("idna").decode("ascii")
     except UnicodeError:
-        return host
+        pass
+    return host.rstrip(".")
 
 
 def _url_host(url: str) -> str:
@@ -138,7 +143,11 @@ def is_private_host(host: str) -> bool:
 
 
 def _allowed(url: str, skip: list[str]) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        _ = parts.hostname
+    except ValueError:   # e.g. an unterminated IPv6 bracket in a redirect target: refuse quietly
+        return False
     if "%" in parts.netloc:   # no real host needs percent-escapes, and they are how parsers get fooled
         return False
     return parts.scheme in ("http", "https") and not host_skipped(url, skip) and not is_private_host(_url_host(url))

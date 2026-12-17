@@ -116,6 +116,21 @@ class FetchHardening(unittest.TestCase):
         with self.assertRaises(urllib.error.URLError):
             handler.redirect_request(req, None, 302, "Found", {}, "http://%31%32%37.0.0.1:8080/x")
 
+    def test_alternate_full_stops_count_as_trailing_dots(self):
+        import urllib.error, urllib.request
+        skip = ["*.corp.example"]
+        for dot in ["\u3002", "\uff0e", "\uff61"]:
+            self.assertTrue(fetch.is_private_host("localhost" + dot), dot)
+            self.assertTrue(fetch.is_private_host("127.0.0.1" + dot), dot)
+            self.assertTrue(fetch.host_skipped(f"https://wiki.corp.example{dot}/x", skip), dot)
+            self.assertFalse(fetch._allowed(f"http://localhost{dot}/", []), dot)
+            self.assertFalse(fetch._allowed(f"http://127.0.0.1{dot}/", []), dot)
+        handler = fetch._CheckedRedirects(skip)
+        req = urllib.request.Request("https://ok.example/a")
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://localhost\u3002:8080/x")
+        self.assertFalse(fetch._allowed("http://[::1/", []))   # malformed: refused, not an exception
+
     def test_numeric_and_odd_spellings_of_private_addresses_refused(self):
         for h in ["127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "localhost.", "100.64.0.1", "::ffff:127.0.0.1",
                   "[::ffff:10.0.0.1]", "0.0.0.0", "224.0.0.1", "fe80::1", "fd00::1"]:
