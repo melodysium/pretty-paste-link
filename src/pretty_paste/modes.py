@@ -69,9 +69,11 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
     """Run every job on its own daemon thread and show labels as they arrive, best listed mode winning.
 
     jobs[mode]() returns a label or None (no answer: failed, timed out, or nothing to say). `show(mode, label, first=bool, final=bool)`
-    puts a label on screen and answers CONTINUE, DONE or DROPPED. Returns the events and the mode currently shown (None when
-    nothing arrived: the caller then shows its own last-resort label). Stops as soon as no pending mode could beat the one
-    shown, when `show` says so, or at `limit_s`; threads still running at that point are abandoned (they are daemons).
+    puts a label on screen and answers CONTINUE, DONE, DROPPED or SKIPPED (left alone on purpose; it stays eligible while a
+    better answer may still come). Returns the events and the mode currently shown (None when nothing arrived: the caller then
+    shows its own last-resort label). Stops as soon as no pending mode could beat the one shown, when `show` says so, or at
+    `limit_s`, after which any held-back answer gets one last offer (so a final replacement can run slightly past the limit);
+    threads still running at that point are abandoned (they are daemons).
     """
     order = {m: i for i, m in enumerate(modes)}
     arrivals: queue.Queue = queue.Queue()
@@ -145,8 +147,6 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
             if label:
                 results[mode] = label
         running = offer()
-    else:
-        pass
     if running:
         offer(force_final=True)   # out of time or waiting: whatever was held back is the best there will be
     return events, (modes[shown] if shown is not None else None)
