@@ -78,7 +78,9 @@ one (your text is never touched on a guess). Immediately before the keystrokes (
 - the same app is still in front (when the first paste could read it; `--no-context` turns replacement off altogether, since
   it would have to look);
 - where the app reports a selection, it is the same range, in the same place, that the first paste left (checked right after
-  that paste too, and the label is not replaced at all if the app disagrees with what we meant to select);
+  that paste too, and the label is not replaced at all if the app disagrees with what we meant to select). When the app also reports
+  the selected *text*, that text must equal the label and the location must be unchanged, and the range's length is not compared: Firefox
+  (seen live) reports a range one character longer than the text it selected, every time, so a length comparison alone refused every replacement there;
 - no key press or mouse click has happened since our last edit (system last-input time; mouse movement, scrolling and bare modifier
   presses do not count). Apps that report no selection at all (many Electron apps, Discord among them) are only protected by the
   app and key/click checks, and I could not verify from here that keystrokes synthesized by System Events show up in that clock
