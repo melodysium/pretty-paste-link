@@ -66,6 +66,23 @@ def read_selection(timeout: float = 0.6) -> Selection:
     return sel
 
 
+LSAPPINFO = "/usr/bin/lsappinfo"
+
+
+def frontmost_bundle_id(timeout: float = 0.6) -> str | None:
+    """The frontmost app's bundle id from Launch Services (`lsappinfo`): about 20 ms per call, where asking System Events
+    through osascript takes about 220 ms. None when it cannot say (the caller then asks System Events)."""
+    try:
+        asn = subprocess.run([LSAPPINFO, "front"], capture_output=True, text=True, timeout=timeout).stdout.strip()
+        if not asn:
+            return None
+        out = subprocess.run([LSAPPINFO, "info", "-only", "bundleid", asn], capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return None
+    m = re.search(r'"CFBundleIdentifier"="([^"]+)"', out)
+    return m.group(1) if m else None
+
+
 @dataclass
 class FieldContext:
     bundle_id: str | None = None
@@ -95,8 +112,13 @@ def parse_output(out: str) -> FieldContext:
 def read_field(want_text: bool = True, timeout: float = 0.6) -> FieldContext:
     """Frontmost app's bundle id and, when want_text, the text around the caret.
 
-    The cheap bundle-id-only query is enough for url/title modes (Discord detection) and can't be slowed by a huge document.
+    The cheap bundle-id-only query is enough for url/title modes (Discord detection) and can't be slowed by a huge document:
+    it uses `lsappinfo` first and System Events only when that has no answer.
     """
+    if not want_text:
+        quick = frontmost_bundle_id(timeout)
+        if quick:
+            return FieldContext(bundle_id=quick)
     try:
         out = subprocess.run(["osascript", "-e", _SCRIPT if want_text else _BUNDLE_ONLY], capture_output=True, text=True, timeout=timeout)
     except Exception:

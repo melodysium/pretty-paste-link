@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import deadline, fetch, llm, urls
+from . import deadline, llm, urls
 from . import config as config_mod
 from .field import FieldContext
 from .modes import parse_modes
@@ -22,6 +22,12 @@ from .modes import parse_modes
 FETCH_GRACE_S = 0.3
 LLM_GRACE_S = 0.5
 FIELD_LIMIT_S = 2.0
+
+
+def _fetch():
+    """The fetch module is imported on first use: urllib is ~35 ms of start-up that `url` mode never needs."""
+    from . import fetch
+    return fetch
 
 
 def bounded(fn, *args, timeout: float):
@@ -68,25 +74,25 @@ def llm_limit(cfg) -> float:
 
 
 def start_fetch(url: str, cfg) -> Once:
-    return Once(fetch.fetch_page, url, cfg.data, timeout=fetch_limit(cfg))
+    return Once(_fetch().fetch_page, url, cfg.data, timeout=fetch_limit(cfg))
 
 
 def url_label(url: str, cfg) -> str | None:
     return urls.clean_label(urls.heuristic_guess(url, cfg["label"]["slug_case"]).label) or None
 
 
-def title_label(url: str, page: fetch.Page | None) -> str | None:
+def title_label(url: str, page: "fetch.Page | None") -> str | None:
     if page is None:
         return None
-    return urls.clean_label(fetch.clean_title(page.title, urls.brand_of(url))) or None
+    return urls.clean_label(_fetch().clean_title(page.title, urls.brand_of(url))) or None
 
 
-def llm_label(url: str, cfg, page: fetch.Page | None, ctx: FieldContext, *, app: str | None = None, notes: dict | None = None,
+def llm_label(url: str, cfg, page: "fetch.Page | None", ctx: FieldContext, *, app: str | None = None, notes: dict | None = None,
               exclude_example_ids: frozenset = frozenset()) -> str | None:
     """Ask the model. The page title (when the fetch got one) is always part of what it sees; hosts in fetch.skip_hosts
     are never sent to a model at all."""
     notes = notes if notes is not None else {}
-    if fetch.host_skipped(url, cfg["fetch"]["skip_hosts"]):
+    if _fetch().host_skipped(url, cfg["fetch"]["skip_hosts"]):
         notes["llm_skipped"] = "host is in fetch.skip_hosts: not sent to a model"
         return None
     guess = urls.heuristic_guess(url, cfg["label"]["slug_case"]).label
@@ -126,10 +132,10 @@ def choose_label(url: str, cfg: config_mod.Config, *, mode: str, before: str = "
         return d
     page = None
     if page_title is not None:
-        page = fetch.Page(page_title, page_author)
+        page = _fetch().Page(page_title, page_author)
     elif fetch_enabled:
         t0 = time.monotonic()
-        page = bounded(fetch.fetch_page, url, cfg.data, timeout=fetch_limit(cfg))
+        page = bounded(_fetch().fetch_page, url, cfg.data, timeout=fetch_limit(cfg))
         d.notes["fetch_ms"] = round((time.monotonic() - t0) * 1000)
     if page:
         d.page_title = title_label(url, page)
