@@ -172,6 +172,42 @@ class Orchestrate(unittest.TestCase):
         self.run_it(["llm", "title", "url"], jobs, show)
         self.assertEqual(seen, [("url", False), ("title", False), ("llm", True)])
 
+    def test_a_skipped_label_stays_eligible_until_nothing_better_can_come(self):
+        from pretty_paste.modes import SKIPPED
+        g = Gates("title", "llm")
+        calls = []
+
+        def show(mode, label, *, first, final):
+            calls.append((mode, final))
+            if mode == "url":
+                g.open("title"); g.open("llm")
+                return CONTINUE
+            return SKIPPED if not final else CONTINUE   # "not countable while a better answer may come"
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", None)}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(calls, [("url", False), ("title", True)])    # offered again, as the last label, when the model had nothing
+        self.assertEqual(now, "title")
+
+    def test_a_skip_that_is_final_is_not_offered_again(self):
+        from pretty_paste.modes import SKIPPED
+        g = Gates("title", "llm")
+        calls = []
+
+        def show(mode, label, *, first, final):
+            calls.append(mode)
+            if mode == "url":
+                g.open("title")
+                return CONTINUE
+            g.open("llm")
+            return SKIPPED   # unchanged label, say
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", None)}
+        events, now = self.run_it(["title", "llm", "url"], jobs, show)
+        self.assertEqual(calls, ["url", "title"])
+        self.assertEqual([e.action for e in events], ["paste"])    # no false "replace" event
+        self.assertEqual(now, "url")
+
     def test_answers_already_queued_are_still_read_at_the_limit(self):
         import time
         g = Gates("title")

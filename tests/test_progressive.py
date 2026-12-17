@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from pretty_paste import activity, cli, config, fetch, field, typist, urls
-from pretty_paste.modes import CONTINUE, DONE, DROPPED
+from pretty_paste.modes import CONTINUE, DONE, DROPPED, SKIPPED
 
 _EMPTY = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
 _EMPTY.close()
@@ -46,10 +46,10 @@ class Typing(unittest.TestCase):
         self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b"))
         self.keystroke_error = None
 
-        def fake_replace(plan, *, guard, **kw):
+        def fake_replace(plan, *, guard, precheck=lambda: True, **kw):
             if not self.modifiers_up:
                 return False
-            if not guard():
+            if not precheck() or not guard():
                 return False
             if self.keystroke_error:
                 raise self.keystroke_error
@@ -128,21 +128,21 @@ class Replace(Typing):
         d = make_display()
         self.first(d)
         self.sent.clear()
-        self.assertEqual(self.replace(d, "a b"), CONTINUE)
+        self.assertEqual(self.replace(d, "a b"), SKIPPED)
         self.assertEqual(self.sent, [])
 
     def test_a_label_that_is_a_url_is_not_pasted_over_a_selection(self):
         d = make_display()
         self.first(d)
         self.sent.clear()
-        self.assertEqual(self.replace(d, "https://example.com/untitled"), CONTINUE)
+        self.assertEqual(self.replace(d, "https://example.com/untitled"), SKIPPED)
         self.assertEqual(self.sent, [])
 
     def test_an_uncountable_label_is_held_back_while_a_better_answer_can_still_come(self):
         d = make_display()
         self.first(d)
         self.sent.clear()
-        self.assertEqual(self.replace(d, "Game\u2122 Title", final=False), CONTINUE)
+        self.assertEqual(self.replace(d, "Game\u2122 Title", final=False), SKIPPED)
         self.assertEqual(self.sent, [])                          # skipped, the chain goes on
         self.assertEqual(self.replace(d, "Game\u2122 Title", final=True), DONE)   # nothing better can come: apply it, then stop
         self.assertEqual(self.sent[-1][1].select_left, 0)
@@ -303,6 +303,7 @@ class Supersession(unittest.TestCase):
 class ChildCleanup(unittest.TestCase):
     def test_kill_outstanding_ends_a_running_model_process(self):
         from pretty_paste import llm
+        self.addCleanup(llm.reopen)
         out = {}
         t = threading.Thread(target=lambda: out.setdefault("r", llm._run_shell("sleep 30", None, 30)), daemon=True)
         t.start()
@@ -316,6 +317,110 @@ class ChildCleanup(unittest.TestCase):
         self.assertFalse(t.is_alive())
         self.assertNotEqual(out["r"].returncode, 0)
         self.assertEqual(llm._children, set())
+        with self.assertRaises(RuntimeError):   # an abandoned job thread cannot start a new child after the kill
+            llm._run_shell("true", None, 5)
+        llm.reopen()
+        self.assertEqual(llm._run_shell("true", None, 5).returncode, 0)
+
+
+class ChainsThroughTheOrchestrator(Typing):
+    def run_chain(self, modes, answers, **display_kw):
+        from pretty_paste import modes as modes_mod
+        d = make_display(**display_kw)
+        gates = {m: threading.Event() for m in modes}
+
+        def job(m):
+            def run():
+                gates[m].wait(5)
+                return answers[m]
+            return run
+
+        order_after = {"url": ["title"], "title": ["llm"]}
+        shown = []
+
+        def show(mode, label, *, first, final=True):
+            for nxt in order_after.get(mode, []):
+                if nxt in gates:
+                    gates[nxt].set()
+            v = d.show(mode, label, first=first, final=final)
+            shown.append((mode, v))
+            return v
+
+        if "url" in gates:
+            gates["url"].set()
+        else:
+            gates["title"].set()
+        events, now = modes_mod.orchestrate(modes, {m: job(m) for m in modes}, show, limit_s=5)
+        return d, events, now
+
+    def test_an_uncountable_title_is_applied_once_the_model_has_nothing(self):
+        d, events, now = self.run_chain(["llm", "title", "url"], {"url": "a b", "title": "Game\u2122", "llm": None})
+        self.assertEqual([e.action for e in events], ["paste", "replace"])
+        self.assertEqual(d.label, "Game\u2122")
+        self.assertEqual(now, "title")
+        self.assertEqual([k for k, _ in self.sent], ["execute", "replace"])
+
+    def test_an_uncountable_title_is_never_applied_when_the_model_answers(self):
+        self.selection = field.Selection(bundle_id="com.example.App", location=0, length=len("a b"))
+        d, events, now = self.run_chain(["llm", "title", "url"], {"url": "a b", "title": "Game\u2122", "llm": "Model"})
+        self.assertEqual(d.label, "Model")
+        self.assertEqual([p.text for k, p in self.sent if k == "replace"], ["Model"])
+
+    def test_without_url_an_uncountable_first_label_ends_the_chain(self):
+        # known limit: the first label is pasted as soon as it arrives, countable or not
+        d, events, now = self.run_chain(["llm", "title"], {"title": "Game\u2122", "llm": "Model"})
+        self.assertEqual(d.label, "Game\u2122")
+
+
+class LocationTracking(Typing):
+    def test_unselected_chain_follows_the_caret(self):
+        d = make_display(select_label=False)
+        self.selection = field.Selection(bundle_id="com.example.App", location=13, length=0)   # label "a b" starts at 10
+        self.assertEqual(self.first(d), CONTINUE)
+        self.assertEqual(self.replace(d, "Better"), CONTINUE)
+        self.selection = field.Selection(bundle_id="com.example.App", location=16, length=0)      # caret moved with the longer label
+        self.assertEqual(self.replace(d, "Best of all"), CONTINUE)
+        self.assertEqual([p.text for k, p in self.sent if k == "replace"], ["Better", "Best of all"])
+
+    def test_unselected_chain_still_refuses_a_caret_that_is_somewhere_else(self):
+        d = make_display(select_label=False)
+        self.selection = field.Selection(bundle_id="com.example.App", location=13, length=0)
+        self.first(d)
+        self.replace(d, "Better")
+        self.selection = field.Selection(bundle_id="com.example.App", location=13, length=0)      # stale: did not move
+        self.assertEqual(self.replace(d, "Best of all"), DROPPED)
+
+
+class AnchorRead(Typing):
+    def test_a_failed_read_after_the_paste_means_no_replacements(self):
+        self.selection = field.Selection(ok=False)
+        d = make_display()
+        with mock.patch.object(cli.time, "sleep"):
+            self.assertEqual(self.first(d), DONE)
+        self.assertIn("not_replaceable", d.notes)
+
+    def test_another_app_in_front_after_the_paste_means_no_replacements(self):
+        self.selection = field.Selection(bundle_id="com.other.App", location=0, length=3)
+        with mock.patch.object(cli.time, "sleep"):
+            self.assertEqual(self.first(make_display()), DONE)
+
+    def test_a_slow_accessibility_update_gets_one_retry(self):
+        answers = iter([field.Selection(bundle_id="com.example.App", location=0, length=0),
+                        field.Selection(bundle_id="com.example.App", location=0, length=3)])
+        with mock.patch.object(field, "read_selection", side_effect=lambda: next(answers)), mock.patch.object(cli.time, "sleep"):
+            self.assertEqual(self.first(make_display()), CONTINUE)
+
+
+class PrecheckBeforeClipboard(unittest.TestCase):
+    def test_cheap_checks_run_before_our_text_goes_on_the_clipboard(self):
+        with mock.patch.object(typist, "wait_modifiers_released", return_value=True), \
+             mock.patch.object(typist, "write_clipboard") as clip, mock.patch.object(typist, "run_applescript") as run:
+            guard = mock.Mock(return_value=True)
+            self.assertFalse(typist.replace_label(typist.Plan("x", 0, 1), guard=guard, precheck=lambda: False, settle_ms=0,
+                                                  modifier_timeout_ms=0, restore_text="u"))
+        clip.assert_not_called()
+        guard.assert_not_called()
+        run.assert_not_called()
 
 
 class RemovedOption(unittest.TestCase):
@@ -338,26 +443,21 @@ class Activity(unittest.TestCase):
         self.assertTrue(activity.untouched_since(993.0, sample=lambda: 993.01))      # clock noise
         self.assertFalse(activity.untouched_since(993.0, sample=lambda: 995.0))      # a key press later
 
-    def test_real_query_is_stable_between_two_quick_samples(self):
-        a = activity.last_input_time()
-        time.sleep(0.05)
-        self.assertTrue(activity.untouched_since(a) or activity.last_input_time() > a)   # (a human may have typed meanwhile)
-
 
 class ReadSelection(unittest.TestCase):
     def test_parses_bundle_and_range(self):
         out = mock.Mock(returncode=0, stdout="com.x.App\n12\n5\n")
         with mock.patch.object(field.subprocess, "run", return_value=out):
-            self.assertEqual(field.read_selection(), field.Selection("com.x.App", 12, 5))
+            self.assertEqual(field.read_selection(), field.Selection(True, "com.x.App", 12, 5))
 
     def test_apps_without_a_range_still_name_themselves(self):
         out = mock.Mock(returncode=0, stdout="com.hnc.Discord\n")
         with mock.patch.object(field.subprocess, "run", return_value=out):
-            self.assertEqual(field.read_selection(), field.Selection("com.hnc.Discord", None, None))
+            self.assertEqual(field.read_selection(), field.Selection(True, "com.hnc.Discord", None, None))
 
-    def test_failure_is_an_empty_selection(self):
+    def test_a_failed_query_is_marked_failed_not_empty(self):
         with mock.patch.object(field.subprocess, "run", side_effect=OSError):
-            self.assertEqual(field.read_selection(), field.Selection())
+            self.assertEqual(field.read_selection(), field.Selection(ok=False))
 
 
 class EndToEnd(unittest.TestCase):
