@@ -472,8 +472,9 @@ class RangeLongerThanText(Typing):
         self.selection = self.firefox("a b c")
         d = make_display()
         self.assertEqual(self.first(d), DONE)
-        self.assertIn("'a b c'", d.notes["not_replaceable"])
         self.assertIn("location 0 length 6", d.notes["not_replaceable"])
+        self.assertIn("differs (5 characters)", d.notes["not_replaceable"])
+        self.assertNotIn("a b c", d.notes["not_replaceable"])   # the user's own text is never written to the log
 
     def test_the_selection_having_moved_or_changed_before_a_replacement_stops_it(self):
         self.selection = self.firefox("a b")
@@ -485,6 +486,20 @@ class RangeLongerThanText(Typing):
         self.selection = self.firefox("a")                 # the user selected something else
         self.assertEqual(self.replace(d, "Better"), DROPPED)
         self.assertEqual(self.sent, [])
+
+    def test_only_the_known_one_unit_quirk_is_tolerated(self):
+        for extra in (-1, 2, 497):
+            self.selection = self.firefox("a b", extra=extra)
+            self.assertEqual(self.first(make_display()), DONE, extra)
+        self.selection = self.firefox("a b", extra=0)   # an app that agrees exactly is fine too
+        self.assertEqual(self.first(make_display()), CONTINUE)
+
+    def test_a_changed_range_length_with_the_same_text_and_place_stops_a_replacement(self):
+        self.selection = self.firefox("a b")
+        d = make_display()
+        self.first(d)
+        self.selection = self.firefox("a b", extra=3)
+        self.assertEqual(self.replace(d, "Better"), DROPPED)
 
     def test_the_label_is_compared_as_escaped_text(self):
         self.selection = self.firefox("x \\[y\\]")

@@ -275,8 +275,8 @@ class Announcements(unittest.TestCase):
         with_conf, no_conf = (a for a, _ in self.spawned)
         text = " ".join(with_conf[:with_conf.index("--")])
         self.assertIn('"Open config"', text)
-        self.assertEqual(with_conf[-1], str(conf))             # a path is data, not script text
-        self.assertNotIn(str(conf), text)
+        self.assertEqual(with_conf[-1], str(conf.resolve()))     # a path is data, not script text
+        self.assertNotIn(str(conf.resolve()), text)
         self.assertNotIn("Open config", " ".join(no_conf))
         self.assertIn('"Show log"', text)
 
@@ -291,7 +291,7 @@ class Announcements(unittest.TestCase):
         self.assertEqual(helper[0], str(exe))
         self.assertEqual(helper[helper.index("--message") + 1], "with helper")
         self.assertEqual(helper[helper.index("--log") + 1], str(cfg.log_path))
-        self.assertEqual(helper[helper.index("--config") + 1], str(cfg.path))
+        self.assertEqual(helper[helper.index("--config") + 1], str(cfg.path.resolve()))
         self.assertEqual(self.spawned, [])   # posted: nothing else to show
 
     def test_buttons_only_point_at_files_that_exist(self):
@@ -374,6 +374,33 @@ class Announcements(unittest.TestCase):
             notify.report_error(cfg, "crash", "boom")
         self.assertEqual(len(self.spawned), 1)
         self.assertIn("FYI", " ".join(self.spawned[0][0]))
+
+    def test_a_helper_that_dies_before_saying_anything_is_a_failure_not_a_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            dead = Path(td) / "dead.sh"
+            dead.write_text("#!/bin/sh\nexit 7\n")
+            os.chmod(dead, 0o755)
+            self.assertEqual(real_helper_says([str(dead)], timeout=2.0), "error: the helper exited with 7 before saying anything")
+            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            self.build_helper(td)
+            self.says = "error: the helper exited with 7 before saying anything"
+            notify.report_error(cfg, "crash", "boom")
+        self.assertIn("helper failed", self.spawned[0][0][self.spawned[0][0].index("--") + 1])
+
+    def test_a_method_listed_twice_runs_once_and_a_relative_config_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as td:
+            conf = Path(td) / "c.toml"
+            conf.write_text("")
+            cwd = os.getcwd()
+            os.chdir(td)
+            try:
+                cfg = cfg_in(td, notify={"methods": ["dialog", "dialog", "notification", "notification"]})
+                cfg.path = Path("c.toml")
+                notify.report_error(cfg, "crash", "boom")
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(len(self.spawned), 1)
+        self.assertEqual(self.spawned[0][0][-1], str(conf.resolve()))
 
     def test_the_helper_protocol_with_a_real_process(self):
         def reap():   # the fake helpers sleep on purpose: stop them
