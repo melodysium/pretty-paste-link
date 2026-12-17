@@ -7,8 +7,8 @@ usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~32.0M tokens (30.5M cache reads
 > **Disclaimer: this project is fully vibe coded.** Claude (via Claude Code) wrote all of the code, tests and docs here, and
 > the maintainer who directed it has not reviewed the code themself. Its unit tests pass (with every keystroke, clipboard and
 > input query stubbed), and the maintainer has tried the basic paste in real apps and reports it working pretty well, but
-> **there has been no systematic live testing, and the in-place label replacement (several modes at once) has not been run live
-> at all**. Read the source before you rely on it. Bug reports and pull requests are welcome.
+> **there has been no systematic live testing, and the in-place label replacement (several modes at once) has been seen to fail
+> in the one app it was tried in (Firefox: the selection could not be confirmed, so the tool never replaced anything)**. Read the source before you rely on it. Bug reports and pull requests are welcome.
 
 # pretty-paste
 
@@ -38,8 +38,9 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Eval harness against the maintainer's real labels | built (results below) |
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
 | Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
-| Several modes at once, replacing the label in place (`mode = "llm, title, url"`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; **not run live** |
+| Several modes at once, replacing the label in place (`mode = "llm, title, url"`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live twice in Firefox, where the first paste worked but **no replacement happened** (the check that the label is still selected could not be confirmed; the log now says why) |
 | Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
+| Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; **a real macOS banner has not been seen** |
 
 ## How it works
 
@@ -57,7 +58,7 @@ for Cmd/Shift/Option/Ctrl to be released first.
 | mode | the label comes from | cost |
 |---|---|---|
 | `url` (default) | the URL alone: the last path segment as words, or site + kind for opaque ids ("YouTube video", "Spotify track", "xkcd 3338", "my-repo PR 42") | instant, offline |
-| `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout |
+| `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout (configurable) |
 | `llm` | a model that sees the URL, the page title and channel, and the text before and after the caret | the same page fetch as `title`, then the model call |
 
 `mode` is a priority list, comma-separated (`mode = "llm, title, url"`) or a TOML array (`mode = ["llm", "title", "url"]`), and all
@@ -91,9 +92,9 @@ of roughly a tenth of a second or more (starting `osascript`) between the final 
 your first characters may land in the old label. The clipboard is restored after each replacement only if it still holds what we
 put there.
 
-Timeouts are configurable (1 s each by default) and enforced as hard wall-clock limits by the caller (plus a small grace: 0.3 s for the
+Timeouts are configurable (1 s for the page fetch, 5 s for the model by default) and enforced as hard wall-clock limits by the caller (plus a small grace: 0.3 s for the
 fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. In `llm` mode the model
-call starts after the fetch, so the slowest case is roughly 3 s and the process stays alive that long (only when the model is slow, and
+call starts after the fetch, so the slowest case is roughly 7 s and the process stays alive that long (only when the model is slow, and
 it exits as soon as no pending mode could beat what is on screen, and it kills any model call still running when it exits; in a list like `title, llm` the model is still called, since all listed modes start together, so list only what you want to pay for). **CAPS+Cmd+Shift+V** wraps the destination
 in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
 An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link; it assumes you typed over the
@@ -124,7 +125,7 @@ add this manipulator to your own rules (it makes holding CAPS set the variable; 
 
 ```bash
 ln -s "$PWD/bin/pretty-paste" ~/.local/bin/pretty-paste
-mkdir -p ~/.cache/pretty-paste ~/.config/pretty-paste && cp config/config.toml ~/.config/pretty-paste/
+mkdir -p ~/.config/pretty-paste && cp config/config.toml ~/.config/pretty-paste/
 scripts/karabiner-patch.py --diff       # review: inserts two rules at the TOP of your selected profile
 scripts/karabiner-patch.py --apply      # writes karabiner.json (with a .bak); Karabiner reloads immediately
 ```
@@ -143,18 +144,15 @@ instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{e
 
 ### Choosing a provider (and what leaves your machine)
 
-In `llm` mode the model is sent: the URL's scheme, host and path (never the query, fragment or credentials, where tokens
-live; a path can still contain an id, so use `skip_hosts` for anything private), the page title and channel (the fetch is part of this mode, so the model's host is also contacted by this tool, unless `--no-fetch` or `skip_hosts` says otherwise), up to about 400 characters of text on each side of the caret
-(`send_field_text = false` keeps your surrounding prose out), and the ~12 few-shot examples from `examples/examples.jsonl`.
 `fetch.skip_hosts` makes matching hosts (internal wikis, say) neither requested nor sent to a model at all. Page fetches
 refuse redirects to skipped hosts, non-http(s) schemes and literal private addresses, but resolve no DNS, so a public name
 pointing at a private address is not caught. **Check what your employer or organization allows before enabling the model
-mode**: some only permit specific AI tools, and some forbid local open-weight models. Two small files also hold full URLs:
-`~/.cache/pretty-paste/state.json` (only with `hop_out`) and the optional log (`[log] enabled`). The providers:
+mode**: some only permit specific AI tools, and some forbid local open-weight models. The full list of what leaves your
+machine is in [Privacy](#privacy-what-llm-mode-sends-and-where). The providers:
 
 - `claude_cli` (default): runs `claude -p` headless, with no tools, no MCP servers, no session saved, through your own
-  Claude Code login. No API key to store, and it's whatever Claude Code your organization already permits. Process start-up
-  probably costs more than the 1 s default budget; raise `[llm] timeout_seconds` if it keeps falling back. (Not yet measured.)
+  Claude Code login. No API key to store, and it's whatever Claude Code your organization already permits. It starts a whole CLI
+  on every press, so it is slow (seconds, not milliseconds); that is why the default budget is 5 s. (Not yet measured against a real login.)
 - `command`: any program; the request JSON arrives on stdin and the label is read from stdout. Wire up anything.
 - `anthropic`: the Messages API directly. `openai_compatible`: any `/chat/completions` endpoint (OpenAI, a gateway, Ollama).
   Keys are never stored in the config: use `api_key_env` or `api_key_command` (for example a Keychain lookup).
@@ -166,6 +164,89 @@ Keys are read only from what you configured for that provider (`api_key_command`
 `anthropic`, `ANTHROPIC_API_KEY`); one provider's key is never sent to another's endpoint, never over plain http to a remote
 host, and never across a redirect.
 
+## Privacy: what `llm` mode sends, and where
+
+**`llm` mode sends data about what you are pasting, and possibly what you are writing around it, to whatever model provider you
+choose.** Nothing is sent in `url` or `title` mode (`title` does request the page itself, like a browser would, so the site
+sees a request from your machine). With the default provider, `claude_cli`, the destination is Anthropic, through your own
+Claude Code login; with `anthropic`, `openai_compatible` or `command` it is whatever you pointed them at. Each press that
+reaches the model sends:
+
+- the URL's scheme, host and path: never the query, fragment or credentials, where tokens usually live. A path can still hold
+  an identifier (a document id, a username), so list private hosts in `fetch.skip_hosts`, which keeps them away from both the
+  page fetch and the model;
+- the page's title and author or channel, when the fetch got them (the fetch is part of this mode);
+- **up to about 400 characters of your own text on each side of the caret** (`context.max_chars_each_side`), so the model can
+  match the sentence you are writing. This is `[llm] send_field_text`, **on by default**. Set it to `false` to keep your
+  surrounding text out of every request, or `[context] read_field_text = false` to not read it at all;
+- the model instructions and about a dozen example links with their labels, from the files in this repository.
+
+The frontmost app's name is read to detect Discord but is not sent to the model.
+
+**About "limited by Accessibility settings".** Reading the text around the caret goes through macOS's Accessibility API, by
+running `osascript`, which asks System Events for the focused text field's value. macOS controls that with two permissions,
+both granted to *the program that starts the command*, not to pretty-paste and not per target app:
+
+1. **Privacy & Security → Accessibility**, the same permission that lets this tool press keys at all, and
+2. **Privacy & Security → Automation** (that program may control "System Events").
+
+Under Karabiner the program is most likely Karabiner's background helper (`karabiner_console_user_server`); I could not verify
+which process macOS attributes it to, because the permission database is not readable without Full Disk Access. System Settings
+lists what holds the permission. Two consequences. First, **these settings are not a switch for this feature**: if the paste
+itself works, the permission already exists, and the tool can read any text field that exposes its contents. Second, the limit
+that does exist is technical, not protective: native text fields expose their text, while many Electron and Chromium apps
+(Discord, Slack, VS Code, most web content) expose little or nothing, so there nothing is read and nothing sent. Whether macOS
+hides the contents of password fields from this API is not something I have checked; do not rely on it. If you do not want your
+text read, `send_field_text = false` is the setting.
+
+Things stored on your machine, all in `cache_dir` (default `~/.cache/pretty-paste`):
+
+- **the log** (`log.enabled`, on by default; the newest `log.max_lines` lines are kept): the URL, the label, the page title and
+  what each mode answered. It holds the links you paste. It never holds text from around the caret. New files are readable
+  by you only;
+- `state.json` (only with `hop_out`) and the notification record (`notified.json`, error texts and times).
+
+Error notifications show the first ~200 characters of an error message, which can quote a provider's reply; they appear on
+screen, so a screen share will show them. Set `[notify] methods = []` to turn them off (errors are still logged).
+
+## Logs, errors and notifications
+
+Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] file`) with its timings. **Errors are always logged**, even with
+`[log] enabled = false`, and are also announced as set in `[notify] methods`: `notification` (a macOS banner, the default),
+`sound`, `dialog` (a window that takes keyboard focus: it can swallow what you type next, so it is not the default), `command`
+(your own program, with the text in `$PRETTY_PASTE_ERROR`) or `none`. The same error is announced at most once per
+`repeat_after_minutes` (30), so an expired model login is one banner, not one per press. Announced: a failed model call, a crash
+(after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. Banners come from
+`osascript`, and macOS may refuse to show notifications from whatever program Karabiner starts: if you never see one, check
+System Settings → Notifications, or use `sound` or `command`.
+
+The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste/stderr.log`. That path is written into the
+rule itself and does not follow `cache_dir`; it is the last resort for failures that happen before the config is read.
+
+## Why it is not instant
+
+The maintainer sees the link appear about half a second after the keys and the label selected about a third of a second after
+that. What was measured, on one machine (Apple silicon, Python 3.15, nothing typed into any app), and what was not:
+
+| step | time |
+|---|---|
+| the `sh` launcher plus Python start-up, imports and config (a `--dry-run`, so no keystrokes) | 60 to 70 ms now, 90 to 140 ms before the changes below |
+| `pbpaste` (read the clipboard) | about 25 ms |
+| asking which app is in front | about 20 ms with `lsappinfo`; about 220 ms through System Events, which the first paste used to wait for |
+| waiting for you to let go of Cmd (and Shift) | **not measured**: it is however long your fingers take, and nothing is sent before it ends, because the arrow keys would combine with a held Cmd (Cmd+Left is "line start"). Each log line now records it |
+| `pbcopy`, then `osascript` starts (about 65 ms by itself) and System Events presses Cmd+V | partly measured (the start-up); the keystroke itself **not measured** |
+| `paste_settle_ms`, so that apps that paste asynchronously have inserted the text before the caret moves | 120 ms by default (a fixed delay in the script) |
+| about 50 synthesized left-arrow and shift+left-arrow key events (one per character of `](url)` and of the label) | **not measured**: it needs real keystrokes. It is the other part of the gap before the selection appears |
+
+The measured parts of the old half-second (launcher and Python, the System Events app lookup the paste waited for, the clipboard,
+`osascript` start-up) add up to roughly 400 ms; the rest is your modifier release and the keystroke itself. The gap before the
+selection is the settle delay plus those key events. Each log line records `modifier_wait_ms`, `clipboard_ms`, `keystrokes_ms` (the whole
+`osascript` run) and `app_lookup_wait_ms`, so the real figures for your presses are in your log.
+What could still shrink it: a lower `paste_settle_ms` (risky in slow apps, which would then move the caret before the text is
+there); posting the key events from the tool itself instead of through System Events (would change which program needs the
+Accessibility permission, and has not been tried); and moving the caret by setting the selection through the Accessibility API
+where an app allows it (not Electron apps). None of these are built.
+
 ## Known limits
 
 - **Caret movement is exact only for simple text.** When a label or the URL contains combining marks, joiners, flags, skin
@@ -176,7 +257,7 @@ host, and never across a redirect.
   after Cmd+V; an app that reads the pasteboard slowly (some web editors, remote desktops) may paste the restored URL
   instead. Raise `paste_settle_ms`.
 - **Errors rarely eat the paste:** if anything fails *before* the paste keystroke is sent, the original Cmd+V is sent as a plain
-  paste and the reason goes to `~/.cache/pretty-paste/stderr.log`. Once the paste has been attempted, nothing is sent a second
+  paste and the reason goes to the log, a notification and `~/.cache/pretty-paste/stderr.log`. Once the paste has been attempted, nothing is sent a second
   time (that would paste twice). The launcher does not verify that the package imports, so a broken install pastes nothing.
 - Two very rapid presses can race on the clipboard; there is no lock.
 
@@ -202,9 +283,10 @@ fetches pages, using the titles saved in the examples file.
 ```
 bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
 src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+                            logfile.py (trimmed log) notify.py (error banners, sound, dialog, command)
                             modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
 config/                     config.toml, system-prompt.md
-helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh into ~/.cache/pretty-paste/
+helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh into <cache_dir>/ (~/.cache/pretty-paste/)
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
 examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
 scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
