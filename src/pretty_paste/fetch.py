@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.parse import quote, urlsplit
+from urllib.parse import unquote, quote, urlsplit
 
 from .urls import clean_label
 
@@ -101,9 +101,15 @@ def _norm_host(host: str) -> str:
         return host
 
 
+def _url_host(url: str) -> str:
+    """The host the way urllib will connect to it: urlsplit leaves '%31%32%37.0.0.1' encoded, urllib decodes it first.
+    Every check below goes through this one parse, so they cannot disagree with the connection."""
+    return unquote(urlsplit(url).hostname or "")
+
+
 def host_skipped(url: str, patterns: list[str]) -> bool:
     """fnmatch against the normalized hostname; '*.corp.com' also covers 'corp.com' itself."""
-    host = _norm_host(urlsplit(url).hostname or "")
+    host = _norm_host(_url_host(url))
     for p in patterns:
         p = _norm_host(p)
         if fnmatch.fnmatch(host, p) or (p.startswith("*.") and host == p[2:]):
@@ -133,7 +139,9 @@ def is_private_host(host: str) -> bool:
 
 def _allowed(url: str, skip: list[str]) -> bool:
     parts = urlsplit(url)
-    return parts.scheme in ("http", "https") and not host_skipped(url, skip) and not is_private_host(parts.hostname or "")
+    if "%" in parts.netloc:   # no real host needs percent-escapes, and they are how parsers get fooled
+        return False
+    return parts.scheme in ("http", "https") and not host_skipped(url, skip) and not is_private_host(_url_host(url))
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):

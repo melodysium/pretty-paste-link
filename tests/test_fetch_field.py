@@ -103,6 +103,19 @@ class FetchHardening(unittest.TestCase):
         self.assertTrue(fetch.host_skipped("https://m\u00fcnchen.example/x", ["xn--mnchen-3ya.example"]))
         self.assertTrue(fetch.host_skipped("https://xn--mnchen-3ya.example/x", ["m\u00fcnchen.example"]))
 
+    def test_percent_encoded_hosts_cannot_slip_past_the_checks(self):
+        import urllib.error, urllib.request
+        skip = ["*.corp.example"]
+        for u in ["http://%31%32%37.0.0.1/x", "http://127%2e0.0.1/", "http://%6c%6f%63%61%6c%68%6f%73%74/", "http://localhost%2e/",
+                  "https://wiki.%63orp.example/"]:
+            self.assertFalse(fetch._allowed(u, skip), u)
+        self.assertTrue(fetch.host_skipped("https://wiki.%63orp.example/", skip))
+        self.assertTrue(fetch.is_private_host(fetch._url_host("http://%31%32%37.0.0.1/x")))
+        handler = fetch._CheckedRedirects(skip)
+        req = urllib.request.Request("https://ok.example/a")
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://%31%32%37.0.0.1:8080/x")
+
     def test_numeric_and_odd_spellings_of_private_addresses_refused(self):
         for h in ["127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "localhost.", "100.64.0.1", "::ffff:127.0.0.1",
                   "[::ffff:10.0.0.1]", "0.0.0.0", "224.0.0.1", "fe80::1", "fd00::1"]:
