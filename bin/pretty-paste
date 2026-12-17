@@ -1,0 +1,13 @@
+#!/bin/sh
+# Launcher: finds python3 even under Karabiner's minimal PATH, and works through a symlink
+# (e.g. ~/.local/bin/pretty-paste -> this file).
+src="$0"
+while [ -L "$src" ]; do
+  dir=$(cd "$(dirname "$src")" && pwd)
+  src=$(readlink "$src")
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+root=$(cd "$(dirname "$src")/.." && pwd)
+PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m pretty_paste "$@"
