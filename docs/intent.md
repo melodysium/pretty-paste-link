@@ -1,4 +1,4 @@
-# pretty-paste: intent
+# pretty-paste-link: intent
 
 A hotkey (**CAPS + Command + V**, via Karabiner-Elements) that turns a URL on the clipboard into a Markdown inline link,
 `[display text](url)`, and leaves the cursor/selection on the display text so it can be edited in place.

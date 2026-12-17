@@ -10,7 +10,7 @@ usage: Sonnet 5.5 + Haiku 5.5 · Claude Code · ~90.4M tokens (87.5M cache reads
 > **there has been no systematic live testing, and the in-place label replacement (several modes at once) has been tried live in
 > one app only (Firefox, where it needed a fix and now works for the maintainer)**. Read the source before you rely on it. Bug reports and pull requests are welcome.
 
-# pretty-paste
+# pretty-paste-link
 
 **CAPS + Command + V** turns a URL on your clipboard into a Markdown inline link, `[label](url)`, and leaves the label
 *selected* so you can type over it. For macOS, using [Karabiner-Elements](https://karabiner-elements.pqrs.org/) for the hotkey.
@@ -44,7 +44,7 @@ manual workflow it replaces, and the real examples it was designed against are i
 
 ## How it works
 
-1. Karabiner runs `pretty-paste` when CAPS is held and you press Cmd+V ([karabiner/pretty-paste.json](karabiner/pretty-paste.json)).
+1. Karabiner runs `pretty-paste-link` when CAPS is held and you press Cmd+V ([karabiner/pretty-paste-link.json](karabiner/pretty-paste-link.json)).
 2. It reads the clipboard, picks a label (see modes), and builds `[label](url)`.
 3. It puts that on the clipboard, sends Cmd+V through System Events, then sends left-arrows to the end of the label and
    shift+left-arrows to select it, then restores your clipboard.
@@ -73,7 +73,7 @@ switch the fetch off, and a skipped host never reaches the model.
 A replacement happens only while it is safe, and any doubt, including a check that cannot be read, drops it and every later
 one (your text is never touched on a guess). Immediately before the keystrokes (after waiting for held modifier keys) it checks that:
 
-- no newer hotkey press has started (each press claims `~/.cache/pretty-paste/active`; an older run that is still waiting sees it
+- no newer hotkey press has started (each press claims `~/.cache/pretty-paste-link/active`; an older run that is still waiting sees it
   has been superseded and stops);
 - the same app is still in front (when the first paste could read it; `--no-context` turns replacement off altogether, since
   it would have to look);
@@ -105,9 +105,9 @@ selected label (if the label is still selected, press Right once more). A second
 ## Quick start (nothing here touches your Karabiner configuration)
 
 ```bash
-git clone https://github.com/melodysium/pretty-paste.git && cd pretty-paste
+git clone https://github.com/melodysium/pretty-paste-link.git && cd pretty-paste-link
 PYTHONPATH=src python3 -m unittest discover -s tests -t .                  # tests (stdlib only, Python 3.11+)
-bin/pretty-paste --dry-run --no-context --url 'https://xkcd.com/3338/'    # shows exactly what it would paste and type
+bin/pretty-paste-link --dry-run --no-context --url 'https://xkcd.com/3338/'    # shows exactly what it would paste and type
 scripts/eval.py --mode title                                               # score against the maintainer's real labels
 ```
 
@@ -126,8 +126,8 @@ add this manipulator to your own rules (it makes holding CAPS set the variable; 
 ```
 
 ```bash
-ln -s "$PWD/bin/pretty-paste" ~/.local/bin/pretty-paste
-mkdir -p ~/.config/pretty-paste && cp config/config.toml ~/.config/pretty-paste/
+ln -s "$PWD/bin/pretty-paste-link" ~/.local/bin/pretty-paste-link
+mkdir -p ~/.config/pretty-paste-link && cp config/config.toml ~/.config/pretty-paste-link/
 scripts/karabiner-patch.py --diff       # review: inserts two rules at the TOP of your selected profile
 scripts/karabiner-patch.py --apply      # writes karabiner.json (with a .bak); Karabiner reloads immediately
 ```
@@ -139,8 +139,8 @@ press may prompt for Accessibility or Automation permission for whichever proces
 
 ## Configuration
 
-[config/config.toml](config/config.toml) (copy to `~/.config/pretty-paste/config.toml`; the first file found wins, or set
-`$PRETTY_PASTE_CONFIG`). Every key and its default is in [src/pretty_paste/config.py](src/pretty_paste/config.py). The model's
+[config/config.toml](config/config.toml) (copy to `~/.config/pretty-paste-link/config.toml`; the first file found wins, or set
+`$PRETTY_PASTE_LINK_CONFIG`). Every key and its default is in [src/pretty_paste_link/config.py](src/pretty_paste_link/config.py). The model's
 instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{examples}}` placeholder is filled from
 [examples/examples.jsonl](examples/examples.jsonl), so adding a line there teaches the model.
 
@@ -188,7 +188,7 @@ The frontmost app's name is read to detect Discord but is not sent to the model.
 
 **About "limited by Accessibility settings".** Reading the text around the caret goes through macOS's Accessibility API, by
 running `osascript`, which asks System Events for the focused text field's value. macOS controls that with two permissions,
-both granted to *the program that starts the command*, not to pretty-paste and not per target app:
+both granted to *the program that starts the command*, not to pretty-paste-link and not per target app:
 
 1. **Privacy & Security → Accessibility**, the same permission that lets this tool press keys at all, and
 2. **Privacy & Security → Automation** (that program may control "System Events").
@@ -202,7 +202,7 @@ that does exist is technical, not protective: native text fields expose their te
 hides the contents of password fields from this API is not something I have checked; do not rely on it. If you do not want your
 text read, `send_field_text = false` is the setting.
 
-Things stored on your machine, all in `cache_dir` (default `~/.cache/pretty-paste`):
+Things stored on your machine, all in `cache_dir` (default `~/.cache/pretty-paste-link`):
 
 - **the log** (`log.enabled`, on by default; the newest `log.max_lines` lines are kept): the full link as pasted (so the URL
   with its query and fragment, unlike what the model gets), the label, the page title, the frontmost app's bundle id, the
@@ -216,28 +216,28 @@ screen, so a screen share will show them. Set `[notify] methods = []` to turn th
 
 ## Logs, errors and notifications
 
-Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] file`) with its timings. **Errors are always logged**, even with
+Every press adds one line to the log (`cache_dir`/`pretty-paste-link.log`, or `[log] file`) with its timings. **Errors are always logged**, even with
 `[log] enabled = false`, and are also announced as set in `[notify] methods`: `notification` (a macOS notification posted by a small helper app, the default),
 `sound`, `dialog` (a window that takes keyboard focus: it can swallow what you type next, so it is not the default), `command`
-(your own program, with the text in `$PRETTY_PASTE_ERROR`) or `none`. The same error is announced at most once per
+(your own program, with the text in `$PRETTY_PASTE_LINK_ERROR`) or `none`. The same error is announced at most once per
 `repeat_after_minutes` (0 by default: every time; set it to 30 to get one banner per half hour for the same error). Announced: a failed model call, a crash
 (after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. `notification` is a real macOS notification with actions: clicking it, or "Show error log", reveals the log in Finder; "Show config" opens the
 config file; "Dismiss" closes it. It takes no keyboard focus. `osascript` cannot do this (its banners belong to Script Editor, and clicking one opens
 that), so it is a small helper app, built once with `scripts/build-notify-helper.sh` from [helpers/notify.swift](helpers/notify.swift) into
-`<cache_dir>/pretty-paste-notify.app`. The actions show when you hover the banner, or always if you set that app's alert style to "Alerts".
+`<cache_dir>/pretty-paste-link-notify.app`. The actions show when you hover the banner, or always if you set that app's alert style to "Alerts".
 
 How macOS permission works here: the first time an app posts a notification, macOS shows its own "allow notifications?" question. It asks **once** per app
 and remembers the answer. After a "Don't Allow", asking again does nothing (the request just returns "denied"), and only System Settings →
-Notifications → pretty-paste-notify can change it, so retrying cannot nag you. When the notification cannot be shown (the helper is not built, or
+Notifications → pretty-paste-link-notify can change it, so retrying cannot nag you. When the notification cannot be shown (the helper is not built, or
 macOS says denied), a **dialog is shown instead**, whether or not `dialog` is in your methods (and only once if it is). It says what happened ("FYI: the
 notification could not be shown: ...") and, for a denial, has four buttons: OK, Show log, Open config and Notification settings (which opens
 System Settings at that app's page, or at Notifications in general if macOS does not know the app yet). AppleScript's own dialog stops at three buttons, so
 that one is drawn by the helper. "Show log" and "Open config" appear only when those files exist. If you answer macOS's very first question with "Don't Allow",
-that one error is only in the log; later ones get the dialog. `pretty-paste --test-notify` runs your configured announcements once. Not verified: that the helper's
+that one error is only in the log; later ones get the dialog. `pretty-paste-link --test-notify` runs your configured announcements once. Not verified: that the helper's
 actions work when it is started by Karabiner rather than by hand, that its click handling works after it has exited (macOS is meant to start it again for the click),
 and that the System Settings link lands on the right page on every macOS version.
 
-The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste/stderr.log`. That path is written into the
+The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste-link/stderr.log`. That path is written into the
 rule itself and does not follow `cache_dir`; it is the last resort for failures that happen before the config is read.
 
 ## Why it is not instant
@@ -274,7 +274,7 @@ where an app allows it (not Electron apps). None of these are built.
   after Cmd+V; an app that reads the pasteboard slowly (some web editors, remote desktops) may paste the restored URL
   instead. Raise `paste_settle_ms`.
 - **Errors rarely eat the paste:** if anything fails *before* the paste keystroke is sent, the original Cmd+V is sent as a plain
-  paste and the reason goes to the log, a notification and `~/.cache/pretty-paste/stderr.log`. Once the paste has been attempted, nothing is sent a second
+  paste and the reason goes to the log, a notification and `~/.cache/pretty-paste-link/stderr.log`. Once the paste has been attempted, nothing is sent a second
   time (that would paste twice). The launcher does not verify that the package imports, so a broken install pastes nothing.
 - Two very rapid presses can race on the clipboard; there is no lock.
 
@@ -298,14 +298,14 @@ fetches pages, using the titles saved in the examples file.
 ## Layout
 
 ```
-bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
-src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+bin/pretty-paste-link            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
+src/pretty_paste_link/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
                             logfile.py (trimmed log) notify.py (error banners, sound, dialog, command)
                             modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
 config/                     config.toml, system-prompt.md
-helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste/apple-fm)
-helpers/notify.swift        notification-with-actions helper app, built by scripts/build-notify-helper.sh (~/.cache/pretty-paste/pretty-paste-notify.app)
-karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
+helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste-link/apple-fm)
+helpers/notify.swift        notification-with-actions helper app, built by scripts/build-notify-helper.sh (~/.cache/pretty-paste-link/pretty-paste-link-notify.app)
+karabiner/pretty-paste-link.json importable rules; scripts/karabiner-patch.py inserts them safely
 examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
 scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
 tests/                      stdlib unittest; no network, never a real model
