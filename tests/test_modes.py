@@ -1,0 +1,182 @@
+import threading
+import unittest
+from unittest import mock
+
+from pretty_paste import modes
+from pretty_paste.modes import CONTINUE, DONE, DROPPED, orchestrate, parse_modes
+
+
+class Parse(unittest.TestCase):
+    def test_accepts_strings_and_arrays(self):
+        self.assertEqual(parse_modes("llm, title, url"), ["llm", "title", "url"])
+        self.assertEqual(parse_modes(" LLM ,Title"), ["llm", "title"])
+        self.assertEqual(parse_modes(["title", "url"]), ["title", "url"])
+        self.assertEqual(parse_modes("url"), ["url"])
+        self.assertEqual(parse_modes("llm"), ["llm"])
+
+    def test_rejects_nonsense_with_a_message_that_says_why(self):
+        for bad, needle in [("", "empty"), ("llm,,url", "empty"), ([], "empty"), ("llm, llm", "more than once"),
+                            ("llm, bogus", "unknown mode"), ("url, title", "put 'url' last"), ("url, llm, title", "put 'url' last"),
+                            (7, "string or a list")]:
+            with self.assertRaises(ValueError, msg=repr(bad)) as cm:
+                parse_modes(bad)
+            self.assertIn(needle, str(cm.exception), repr(bad))
+
+    def test_url_may_be_last_or_alone_and_anything_else_may_come_first(self):
+        for ok in ["url", "title, url", "llm, url", "llm, title, url", "title, llm", "llm, title"]:
+            parse_modes(ok)
+
+
+class Gates:
+    """Deterministic ordering for threads: a job blocks until the test releases its gate."""
+    def __init__(self, *names):
+        self.ev = {n: threading.Event() for n in names}
+
+    def job(self, name, label):
+        def run():
+            assert self.ev[name].wait(5), f"gate {name} never opened"
+            return label() if callable(label) else label
+        return run
+
+    def open(self, name):
+        self.ev[name].set()
+
+
+class Orchestrate(unittest.TestCase):
+    def run_it(self, order, jobs, show, limit=5.0):
+        return orchestrate(order, jobs, show, limit_s=limit)
+
+    def test_url_first_then_title_then_llm_each_replacing_the_last(self):
+        g = Gates("title", "llm")
+        shown = []
+
+        def show(mode, label, *, first):
+            shown.append((mode, label, first))
+            if mode == "url":
+                g.open("title")
+            if mode == "title":
+                g.open("llm")
+            return CONTINUE
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", "m")}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(shown, [("url", "u", True), ("title", "t", False), ("llm", "m", False)])
+        self.assertEqual([e.action for e in events], ["paste", "replace", "replace"])
+        self.assertEqual(now, "llm")
+
+    def test_a_later_listed_mode_never_replaces_an_earlier_one(self):
+        g = Gates("title", "llm")
+        shown = []
+
+        def show(mode, label, *, first):
+            shown.append(mode)
+            if mode == "url":
+                g.open("llm")       # the model answers before the title does
+            if mode == "llm":
+                g.open("title")     # title now arrives, too late to matter
+            return CONTINUE
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", "m")}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(shown, ["url", "llm"])
+        self.assertEqual(now, "llm")
+
+    def test_answers_that_pile_up_during_a_paste_are_judged_together(self):
+        done = {"title": threading.Event(), "llm": threading.Event()}
+        g = Gates("title", "llm")
+
+        def finished(name, label):
+            def run():
+                g.ev[name].wait(5)
+                done[name].set()
+                return label
+            return run
+
+        shown = []
+
+        def show(mode, label, *, first):
+            shown.append(mode)
+            if first:   # while "typing" the first label, both better answers arrive
+                g.open("title"); g.open("llm")
+                done["title"].wait(5); done["llm"].wait(5)
+                import time; time.sleep(0.05)
+            return CONTINUE
+
+        jobs = {"url": lambda: "u", "title": finished("title", "t"), "llm": finished("llm", "m")}
+        self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(shown, ["url", "llm"])    # no replace-with-title step in between
+
+    def test_without_url_the_first_answer_is_pasted_whatever_it_is(self):
+        g = Gates("title", "llm")
+        shown = []
+
+        def show(mode, label, *, first):
+            shown.append((mode, first))
+            if mode == "title":
+                g.open("llm")
+            return CONTINUE
+
+        jobs = {"title": g.job("title", "t"), "llm": g.job("llm", "m")}
+        g.open("title")
+        self.run_it(["llm", "title"], jobs, show)
+        self.assertEqual(shown, [("title", True), ("llm", False)])
+
+    def test_dropped_stops_everything_after_it(self):
+        g = Gates("title", "llm")
+        shown = []
+
+        def show(mode, label, *, first):
+            shown.append(mode)
+            if mode == "url":
+                g.open("title")
+                return CONTINUE
+            g.open("llm")
+            return DROPPED   # the user typed
+
+        jobs = {"url": lambda: "u", "title": g.job("title", "t"), "llm": g.job("llm", "m")}
+        events, now = self.run_it(["llm", "title", "url"], jobs, show)
+        self.assertEqual(shown, ["url", "title"])
+        self.assertEqual([e.action for e in events], ["paste", "dropped"])
+        self.assertEqual(now, "url")
+
+    def test_done_stops_waiting(self):
+        gate = threading.Event()
+        jobs = {"url": lambda: "u", "llm": lambda: gate.wait(5) and "m"}
+        events, now = self.run_it(["llm", "url"], jobs, lambda *a, **k: DONE, limit=5.0)
+        self.assertEqual(now, "url")
+        gate.set()
+
+    def test_nothing_arriving_returns_none_for_the_callers_last_resort(self):
+        events, now = self.run_it(["llm", "title"], {"llm": lambda: None, "title": lambda: None}, lambda *a, **k: self.fail("shown"))
+        self.assertEqual((events, now), ([], None))
+
+    def test_a_failing_job_is_just_no_answer(self):
+        def boom():
+            raise RuntimeError("x")
+        with mock.patch("sys.stderr"):
+            events, now = self.run_it(["llm", "url"], {"llm": boom, "url": lambda: "u"}, lambda *a, **k: CONTINUE)
+        self.assertEqual(now, "url")
+
+    def test_hung_job_is_abandoned_at_the_limit(self):
+        gate = threading.Event()
+        jobs = {"llm": lambda: gate.wait(5) and "m", "url": lambda: "u"}
+        import time
+        t0 = time.monotonic()
+        events, now = self.run_it(["llm", "url"], jobs, lambda *a, **k: CONTINUE, limit=0.3)
+        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertEqual(now, "url")
+        gate.set()
+
+    def test_stops_waiting_when_nothing_pending_can_beat_what_is_shown(self):
+        gate = threading.Event()
+        jobs = {"llm": lambda: "m", "title": lambda: gate.wait(5) and "t", "url": lambda: "u"}
+        import time
+        t0 = time.monotonic()
+        events, now = self.run_it(["llm", "title", "url"], jobs, lambda *a, **k: CONTINUE, limit=5.0)
+        self.assertLess(time.monotonic() - t0, 2.0)   # did not wait for the title once the model had answered
+        self.assertEqual(now, "llm")
+        gate.set()
+
+
+if __name__ == "__main__":
+    unittest.main()
