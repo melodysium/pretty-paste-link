@@ -1,0 +1,159 @@
+import json
+import unittest
+from pathlib import Path
+
+from pretty_paste import urls
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ParseClipboardUrl(unittest.TestCase):
+    def test_plain_url(self):
+        self.assertEqual(urls.parse_clipboard_url("https://xkcd.com/3338/"), "https://xkcd.com/3338/")
+
+    def test_whitespace_and_angle_brackets(self):
+        self.assertEqual(urls.parse_clipboard_url("  <https://xkcd.com/3338/>\n"), "https://xkcd.com/3338/")
+
+    def test_rejects_prose_and_multiple_urls_and_other_schemes(self):
+        for text in ["see https://xkcd.com", "https://a.com https://b.com", "ftp://x.org/f", "just words", "", "https://"]:
+            self.assertIsNone(urls.parse_clipboard_url(text), text)
+
+
+class Heuristics(unittest.TestCase):
+    def label(self, url, **kw):
+        return urls.heuristic_guess(url, **kw).label
+
+    def test_last_path_segment_is_used_when_readable(self):
+        self.assertEqual(self.label("https://code.example/repo/tests/AuthenticationWebMessageTest"), "AuthenticationWebMessageTest")
+
+    def test_slug_becomes_words(self):
+        self.assertEqual(self.label("https://getanimate.app/what-is-a-vrm-model"), "what is a vrm model")
+
+    def test_slug_title_case_option_keeps_small_words_lower(self):
+        self.assertEqual(self.label("https://x.substack.com/p/anthropic-are-the-good-guys", case="title"), "Anthropic are the Good Guys")
+
+    def test_trailing_slash_ignored_and_extension_dropped(self):
+        self.assertEqual(self.label("https://i.example/a/stevenuniversetrans.png?ex=1&hm=2"), "stevenuniversetrans")
+
+    def test_percent_decoding_and_plus(self):
+        self.assertEqual(self.label("https://w.example/wiki/pages/123/My+Page+Title"), "My Page Title")
+        self.assertEqual(self.label("https://w.example/a/caf%C3%A9-menu"), "café menu")
+
+    def test_numeric_last_segment_uses_site(self):
+        self.assertEqual(self.label("https://xkcd.com/3338/"), "xkcd 3338")
+
+    def test_opaque_id_falls_back_to_site_kind(self):
+        self.assertEqual(self.label("https://open.spotify.com/track/6z9vNQEWDkAmAKTNi1ulDZ"), "Spotify track")
+        self.assertEqual(self.label("https://youtu.be/DbR5eFH1PQE"), "YouTube video")
+        self.assertEqual(self.label("https://youtube.com/shorts/Y056GjZUX5c?si=5qYvPT0uws7Z4B7b"), "YouTube short")
+        self.assertEqual(self.label("https://youtube.com/playlist?list=PLAB-wWbHL7VvVT1LbcOIkqkowoZry6Rfd"), "YouTube playlist")
+        self.assertEqual(self.label("https://www.youtube.com/watch?v=DNjeQswim-M"), "YouTube video")
+
+    def test_root_path_uses_hostname(self):
+        self.assertEqual(self.label("https://www.fuckstallman.foundation/"), "fuckstallman.foundation")
+
+    def test_code_forge_rules(self):
+        self.assertEqual(self.label("https://github.com/o/my-repo/pull/42"), "my-repo PR 42")
+        self.assertEqual(self.label("https://github.com/o/my-repo/issues/7"), "my-repo issue 7")
+        self.assertEqual(self.label("https://bitbucket.org/ws/my-service/pull-requests/1234/overview"), "my-service PR 1234")
+        self.assertEqual(self.label("https://acme.atlassian.net/browse/PROJ-1234"), "PROJ-1234")
+
+    def test_quality_flag(self):
+        self.assertEqual(urls.heuristic_guess("https://getanimate.app/what-is-a-vrm-model").quality, "readable")
+        self.assertEqual(urls.heuristic_guess("https://youtu.be/DbR5eFH1PQE").quality, "opaque")
+
+    def test_looks_opaque(self):
+        for s in ["12345", "6z9vNQEWDkAmAKTNi1ulDZ", "3mwyf45fl5s2n", "7Pq-S557XQU", "0b8f6c2e-1111-4222-8333-444455556666", "deadbeef1234"]:
+            self.assertTrue(urls.looks_opaque(s), s)
+        for s in ["AuthenticationWebMessageTest", "what-is-a-vrm-model", "a-letter", "comics", "anthropic-are-the-good-guys"]:
+            self.assertFalse(urls.looks_opaque(s), s)
+
+
+class MarkdownLink(unittest.TestCase):
+    def test_basic(self):
+        link = urls.build_link("hi", "https://e.com/x")
+        self.assertEqual(link.text, "[hi](https://e.com/x)")
+        self.assertEqual((link.label_len, link.tail_len), (2, len("](https://e.com/x)")))
+
+    def test_suppress_embed_wraps_destination(self):
+        link = urls.build_link("hi", "https://e.com/x", suppress_embed=True)
+        self.assertEqual(link.text, "[hi](<https://e.com/x>)")
+        self.assertEqual(link.tail_len, len("](<https://e.com/x>)"))
+
+    def test_label_brackets_escaped_and_counted_as_written(self):
+        link = urls.build_link("a [b]", "https://e.com")
+        self.assertEqual(link.text, "[a \\[b\\]](https://e.com)")
+        self.assertEqual(link.label_len, len("a \\[b\\]"))
+
+    def test_parentheses_balanced_kept_unbalanced_encoded(self):
+        self.assertEqual(urls.build_link("w", "https://en.wikipedia.org/wiki/Foo_(bar)").text, "[w](https://en.wikipedia.org/wiki/Foo_(bar))")
+        self.assertEqual(urls.build_link("w", "https://e.com/a)b").text, "[w](https://e.com/a%29b)")
+        self.assertEqual(urls.build_link("w", "https://e.com/a(b").text, "[w](https://e.com/a%28b)")
+
+    def test_spaces_encoded(self):
+        self.assertEqual(urls.build_link("w", "https://e.com/a b").text, "[w](https://e.com/a%20b)")
+
+    def test_empty_label(self):
+        link = urls.build_link("", "https://e.com")
+        self.assertEqual(link.text, "[](https://e.com)")
+        self.assertEqual(link.label_len, 0)
+
+
+class StripTracking(unittest.TestCase):
+    def test_removes_allow_listed_only(self):
+        cases = {
+            "https://open.spotify.com/track/77vR?si=lvF5&utm_source=copy-link": "https://open.spotify.com/track/77vR",
+            "https://youtu.be/7Pq?si=09X&t=424": "https://youtu.be/7Pq?t=424",
+            "https://e.com/a?x=1&fbclid=2&y=3": "https://e.com/a?x=1&y=3",
+            "https://e.com/a?utm_source=x#frag": "https://e.com/a#frag",
+        }
+        for url, want in cases.items():
+            self.assertEqual(urls.strip_tracking(url), want, url)
+
+    def test_keeps_parameters_a_site_may_need(self):
+        for url in [
+            "https://x.substack.com/p/foo?publication_id=1234abcd&r=ab12",   # substack ids must survive
+            "https://www.youtube.com/watch?v=DNjeQswim-M&list=PL1&t=9",
+            "https://e.com/?si=1",                                           # `si` is only tracking on known hosts
+            "https://e.com/search?q=utm_source",
+        ]:
+            self.assertEqual(urls.strip_tracking(url), url)
+
+    def test_signed_urls_untouched(self):
+        url = "https://media.discordapp.net/a/b.png?ex=1&is=2&hm=3&utm_source=x"
+        self.assertEqual(urls.strip_tracking(url), url)
+        url = "https://bucket.s3.amazonaws.com/f?X-Amz-Signature=abc&utm_medium=x"
+        self.assertEqual(urls.strip_tracking(url), url)
+
+    def test_user_extra_params(self):
+        self.assertEqual(urls.strip_tracking("https://e.com/a?ref=nl&k=1", extra=("REF",)), "https://e.com/a?k=1")
+
+    def test_everything_else_byte_identical(self):
+        url = "https://e.com/a%20b?q=a%2Bb&utm_x=1&z=%E2%9C%93"
+        self.assertEqual(urls.strip_tracking(url), "https://e.com/a%20b?q=a%2Bb&z=%E2%9C%93")
+
+
+class Graphemes(unittest.TestCase):
+    def test_counts(self):
+        cases = {"abc": 3, "": 0, "é": 1, "👍🏽": 1, "👩‍👩‍👧": 1, "🇨🇦": 1, "🇨🇦🇺🇸": 2, "a👍b": 3, "❤️": 1}
+        for text, n in cases.items():
+            self.assertEqual(urls.grapheme_len(text), n, repr(text))
+
+
+class ExamplesFixture(unittest.TestCase):
+    """Guard the fixture file itself: every real example must be a parseable URL, labels must be non-empty."""
+
+    def test_fixture_shape(self):
+        rows = [json.loads(l) for l in (ROOT / "examples" / "examples.jsonl").read_text().splitlines() if l.strip()]
+        self.assertGreaterEqual(len(rows), 30)
+        ids = [r["id"] for r in rows]
+        self.assertEqual(len(ids), len(set(ids)))
+        for r in rows:
+            self.assertTrue(r["label"], r["id"])
+            self.assertTrue(r["url"] or r["url_redacted"], r["id"])
+            if r["url"]:
+                self.assertIsNotNone(urls.parse_clipboard_url(r["url"]), r["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
