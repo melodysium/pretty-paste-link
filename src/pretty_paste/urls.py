@@ -164,6 +164,11 @@ def _site_guess(host: str, segs: list[str], case: str) -> Guess | None:
 
 def heuristic_guess(url: str, case: str = "preserve") -> Guess:
     """Best instant guess at a display label, using only the URL itself."""
+    g = _heuristic_guess(url, case)
+    return Guess(clean_label(g.label), g.quality)
+
+
+def _heuristic_guess(url: str, case: str) -> Guess:
     parts = urlsplit(url)
     segs = _segments(parts.path)
     host = parts.netloc
@@ -186,6 +191,44 @@ def heuristic_guess(url: str, case: str = "preserve") -> Guess:
         return Guess(site_name(host), "opaque")
 
     return Guess(humanize_segment(last, case), "readable")
+
+
+# --------------------------------------------------------------------------- label hygiene
+
+MAX_LABEL_CHARS = 100
+# Bidi controls, zero-width space/joiner-ish marks and BOM: invisible, and some reorder surrounding text.
+_INVISIBLE = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200B, 0x200C, 0x200E, 0x200F, 0x2060, 0xFEFF, 0x061C}
+
+
+def clean_label(text: str, max_chars: int = MAX_LABEL_CHARS) -> str:
+    """Make untrusted label text (URL segments, page titles, model output) safe to paste into one line.
+
+    Control characters (newlines, NUL, ESC, ...) become spaces; bidi and zero-width characters are dropped;
+    whitespace is collapsed; the result is capped. U+200D (joiner) is kept so emoji sequences survive.
+    """
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if cp in _INVISIBLE:
+            continue
+        out.append(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch)
+    cleaned = " ".join("".join(out).split())
+    return cleaned[:max_chars].rstrip()
+
+
+def is_simple_text(text: str) -> bool:
+    """True when each code point is exactly one arrow-key step.
+
+    Combining marks, variation selectors, joiners, tag sequences, skin tones, regional indicators and line breaks can merge
+    with their neighbours into a single grapheme, and the counting here is only approximate for them. We never guess about
+    those: the caller declines to move the caret over text that isn't simple.
+    """
+    for ch in text:
+        cp = ord(ch)
+        if (unicodedata.category(ch) in ("Mn", "Mc", "Me", "Cc", "Cf", "Cs", "Co") or 0xFE00 <= cp <= 0xFE0F
+                or 0x1F3FB <= cp <= 0x1F3FF or 0x1F1E6 <= cp <= 0x1F1FF or 0xE0020 <= cp <= 0xE007F):
+            return False
+    return True
 
 
 # --------------------------------------------------------------------------- tracking parameters
@@ -231,13 +274,15 @@ def strip_tracking(url: str, extra: tuple[str, ...] = ()) -> str:
 # --------------------------------------------------------------------------- Markdown
 
 def _escape_label(label: str) -> str:
-    # Only square brackets and backslashes can break out of link text.
-    return re.sub(r"([\\\[\]])", r"\\\1", label)
+    # Brackets and backslashes can break out of link text; a backtick can swallow the rest of the line into a code span
+    # and `<` can open raw HTML in renderers that allow it.
+    return re.sub(r"([\\\[\]`<])", r"\\\1", label)
 
 
 def _safe_destination(url: str) -> str:
     """Make a URL safe to place inside ( ... ) of a Markdown inline link."""
-    url = url.replace(" ", "%20").replace("<", "%3C").replace(">", "%3E")
+    # A backslash before punctuation is an escape in CommonMark (even inside <...>), so `a\_b` would render as `a_b`.
+    url = url.replace(" ", "%20").replace("<", "%3C").replace(">", "%3E").replace("\\", "%5C")
     # Balanced parentheses are legal in CommonMark; unbalanced ones are not.
     depth = 0
     out = []
@@ -263,6 +308,8 @@ class Link:
     text: str            # the Markdown, e.g. "[label](https://example.com)"
     label_len: int       # graphemes in the label as written (after escaping)
     tail_len: int        # graphemes from the end of the label to the end of the link: "](dest)"
+    label_exact: bool = True   # label_len is exact (see is_simple_text)
+    tail_exact: bool = True    # tail_len is exact
 
 
 def build_link(label: str, url: str, *, suppress_embed: bool = False) -> Link:
@@ -272,7 +319,7 @@ def build_link(label: str, url: str, *, suppress_embed: bool = False) -> Link:
         dest = f"<{dest}>"
     escaped = _escape_label(label)
     tail = f"]({dest})"
-    return Link(f"[{escaped}{tail}", grapheme_len(escaped), grapheme_len(tail))
+    return Link(f"[{escaped}{tail}", grapheme_len(escaped), grapheme_len(tail), is_simple_text(escaped), is_simple_text(tail))
 
 
 # --------------------------------------------------------------------------- caret math
@@ -286,12 +333,13 @@ def grapheme_len(text: str) -> int:
     count = 0
     prev_joiner = False
     ri_run = 0
-    for ch in text:
+    for ch in text.replace("\r\n", "\n"):
         cp = ord(ch)
         is_ri = 0x1F1E6 <= cp <= 0x1F1FF
         extends = (
             unicodedata.combining(ch) != 0
-            or unicodedata.category(ch) in ("Mn", "Me")
+            or unicodedata.category(ch) in ("Mn", "Mc", "Me")
+            or 0xE0020 <= cp <= 0xE007F
             or 0xFE00 <= cp <= 0xFE0F
             or 0x1F3FB <= cp <= 0x1F3FF
             or cp == 0x200D

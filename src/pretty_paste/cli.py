@@ -158,6 +158,7 @@ def _run(args: argparse.Namespace) -> int:
         decision = choose_label(url, cfg, mode=mode, before=ctx.before, after=ctx.after, app=ctx.bundle_id,
                                 page_title=page_title, page_author=page_author, fetch_enabled=False)
 
+    decision.label = urls.clean_label(decision.label)
     suppress = args.no_embed or (not args.embed and ctx.bundle_id in cfg["discord"]["no_embed_bundle_ids"])
     link = urls.build_link(decision.label, url, suppress_embed=suppress)
     plan = typist.plan_for(link, select_label=cfg["label"]["select_label"] and bool(decision.label))

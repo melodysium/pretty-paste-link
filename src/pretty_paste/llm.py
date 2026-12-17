@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import REPO_ROOT, Config
+from .urls import clean_label
 
 PLACEHOLDER = "{{examples}}"
 
@@ -104,10 +105,10 @@ def sanitize(raw: str, max_len: int = 100) -> str | None:
     text = text.strip().strip("`").strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1].strip()
-    text = " ".join(text.split())
+    text = clean_label(text, max_len)
     if not text or text.upper() in {"NONE", "N/A", "UNKNOWN"}:
         return None
-    return text[:max_len]
+    return text
 
 
 # --------------------------------------------------------------------------- providers

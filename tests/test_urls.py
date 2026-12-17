@@ -157,3 +157,42 @@ class ExamplesFixture(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabelHygiene(unittest.TestCase):
+    def test_controls_become_spaces_and_invisibles_vanish(self):
+        self.assertEqual(urls.clean_label("a\nb\x00c\x1bd\te"), "a b c d e")
+        self.assertEqual(urls.clean_label("pay‮pal​﻿"), "paypal")
+        self.assertEqual(urls.clean_label("  spaced   out  "), "spaced out")
+
+    def test_joiner_kept_for_emoji_and_length_capped(self):
+        self.assertEqual(urls.clean_label("👩‍👩‍👧"), "👩‍👩‍👧")
+        self.assertEqual(len(urls.clean_label("x" * 500)), urls.MAX_LABEL_CHARS)
+
+    def test_url_derived_labels_are_cleaned(self):
+        self.assertEqual(urls.heuristic_guess("https://a.com/x%0Ay%00z").label, "x y z")
+
+    def test_escaping_backticks_angle_brackets_and_backslashes_in_label(self):
+        self.assertEqual(urls.build_link("a`b <i> \\c", "https://e.com").text, "[a\\`b \\<i> \\\\c](https://e.com)")
+
+    def test_backslash_in_destination_is_encoded(self):
+        self.assertEqual(urls.build_link("x", "https://e.com/a\\_b").text, "[x](https://e.com/a%5C_b)")
+        self.assertEqual(urls.build_link("x", "https://e.com/a\\_b", suppress_embed=True).text, "[x](<https://e.com/a%5C_b>)")
+
+
+class CaretExactness(unittest.TestCase):
+    def test_simple_text(self):
+        self.assertTrue(urls.is_simple_text("plain ascii and ünïcode and 😀"))
+        for risky in ["é", "🏴\U000E0067\U000E0062\U000E007F", "कि", "a\r\nb", "👍🏽", "🇨🇦", "x️", "👩‍👩"]:
+            self.assertFalse(urls.is_simple_text(risky), repr(risky))
+
+    def test_link_flags_follow_text(self):
+        self.assertTrue(urls.build_link("abc", "https://e.com").label_exact)
+        link = urls.build_link("flag 🏴\U000E0067\U000E0062\U000E007F", "https://e.com")
+        self.assertFalse(link.label_exact)
+        self.assertTrue(link.tail_exact)
+
+    def test_grapheme_len_tag_sequence_and_spacing_mark_and_crlf(self):
+        self.assertEqual(urls.grapheme_len("🏴\U000E0067\U000E0062\U000E007F"), 1)
+        self.assertEqual(urls.grapheme_len("कि"), 1)
+        self.assertEqual(urls.grapheme_len("a\r\nb"), 3)

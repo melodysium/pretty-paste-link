@@ -29,8 +29,16 @@ class Plan:
     rights: int = 0    # hop-out mode: right-arrows to move past the link instead
 
 
+MAX_ARROWS = 1500  # a pathological URL must not become a huge key sequence
+
+
 def plan_for(link: Link, *, select_label: bool) -> Plan:
-    return Plan(text=link.text, lefts=link.tail_len, select_left=link.label_len if select_label else 0)
+    """Where to put the caret after pasting. When a count could be off, do less rather than guess:
+    a wrong shift+left count would select (and the next keystroke delete) the user's own text."""
+    if not link.tail_exact or link.tail_len > MAX_ARROWS:
+        return Plan(text=link.text, lefts=0, select_left=0)       # leave the caret after the link
+    select = select_label and link.label_exact and 0 < link.label_len <= MAX_ARROWS
+    return Plan(text=link.text, lefts=link.tail_len, select_left=link.label_len if select else 0)
 
 
 def _key_code_list(code: int, n: int) -> str:

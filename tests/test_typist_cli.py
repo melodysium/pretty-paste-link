@@ -33,6 +33,23 @@ class AppleScriptGeneration(unittest.TestCase):
         self.assertIn("key code {124,124,124,124,124}", script)
 
 
+class PlanSafety(unittest.TestCase):
+    def test_inexact_label_means_no_selection(self):
+        link = urls.build_link("flag \U0001F3F4\U000E0067\U000E0062\U000E007F", "https://e.com")
+        plan = typist.plan_for(link, select_label=True)
+        self.assertEqual(plan.select_left, 0)
+        self.assertEqual(plan.lefts, link.tail_len)  # the tail is plain ASCII, so the caret may still move
+
+    def test_inexact_tail_means_no_arrows_at_all(self):
+        link = urls.build_link("x", "https://e.com/e\u0301")
+        plan = typist.plan_for(link, select_label=True)
+        self.assertEqual((plan.lefts, plan.select_left), (0, 0))
+
+    def test_huge_url_means_no_arrows(self):
+        link = urls.build_link("x", "https://e.com/" + "a" * 3000)
+        self.assertEqual(typist.plan_for(link, select_label=True).lefts, 0)
+
+
 class ModifierWait(unittest.TestCase):
     def test_returns_true_when_already_up(self):
         self.assertTrue(typist.wait_modifiers_released(100, poll=lambda: False, sleep=lambda s: None))
