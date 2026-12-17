@@ -298,18 +298,18 @@ fetches pages, using the titles saved in the examples file.
 ## Layout
 
 ```
-bin/pretty-paste-link            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
-src/pretty_paste_link/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
-                            logfile.py (trimmed log) notify.py (error banners, sound, dialog, command)
-                            modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
-config/                     config.toml, system-prompt.md
-helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste-link/apple-fm)
-helpers/notify.swift        notification-with-actions helper app, built by scripts/build-notify-helper.sh (~/.cache/pretty-paste-link/pretty-paste-link-notify.app)
-karabiner/pretty-paste-link.json importable rules; scripts/karabiner-patch.py inserts them safely
-examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
-scripts/                    eval.py, enrich_examples.py, karabiner-patch.py
-tests/                      stdlib unittest; no network, never a real model
-docs/                       intent.md, decisions.md
+bin/pretty-paste-link             sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
+src/pretty_paste_link/            urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
+                                  logfile.py (trimmed log) notify.py (error banners, sound, dialog, command)
+                                  modes.py (mode list, parallel runner) labeler.py (the three label sources) activity.py (key/click check) deadline.py
+config/                           config.toml, system-prompt.md
+helpers/apple-fm.swift            on-device model helper, built by scripts/build-apple-helper.sh (default output ~/.cache/pretty-paste-link/apple-fm)
+helpers/notify.swift              notification-with-actions helper app, built by scripts/build-notify-helper.sh (~/.cache/pretty-paste-link/pretty-paste-link-notify.app)
+karabiner/pretty-paste-link.json  importable rules; scripts/karabiner-patch.py inserts them safely
+examples/                         real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
+scripts/                          eval.py, enrich_examples.py, karabiner-patch.py
+tests/                            stdlib unittest; no network, never a real model
+docs/                             intent.md, decisions.md
 ```
 
 ## License
