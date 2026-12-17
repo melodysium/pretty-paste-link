@@ -58,9 +58,12 @@ for Cmd/Shift/Option/Ctrl to be released first.
 | `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout |
 | `llm` | a model that sees the URL, page title and channel, and the text before and after the caret | plus model latency; falls back to `title`, then `url`, on any failure or timeout |
 
-Timeouts are configurable (1 s each by default), so the worst case is about 2 s. **CAPS+Cmd+Shift+V** wraps the destination
+Timeouts are configurable (1 s each by default) and enforced as hard wall-clock limits by the caller (plus a small grace: 0.3 s for the
+fetch, 0.5 s for the model), so a stalled DNS lookup or a trickling server is abandoned rather than waited on. The worst case in `llm` mode
+is therefore roughly 3 s: a slow fetch, then a slow model. **CAPS+Cmd+Shift+V** wraps the destination
 in `<...>` (`[label](<url>)`), which suppresses Discord's embed card; the Discord desktop app is also detected automatically.
-An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link.
+An optional second press shortly after a paste (`hop_out`, off by default) jumps the caret past the link; it assumes you typed over the
+selected label (if the label is still selected, press Right once more).
 
 ## Quick start (nothing here touches your Karabiner configuration)
 
@@ -107,7 +110,7 @@ instructions are in [config/system-prompt.md](config/system-prompt.md); its `{{e
 ### Choosing a provider (and what leaves your machine)
 
 In `llm` mode the model is sent: the URL's scheme, host and path (never the query, fragment or credentials, where tokens
-live), the page title and channel, up to about 400 characters of text on each side of the caret
+live; a path can still contain an id, so use `skip_hosts` for anything private), the page title and channel, up to about 400 characters of text on each side of the caret
 (`send_field_text = false` keeps your surrounding prose out), and the ~12 few-shot examples from `examples/examples.jsonl`.
 `fetch.skip_hosts` makes matching hosts (internal wikis, say) neither requested nor sent to a model at all. Page fetches
 refuse redirects to skipped hosts, non-http(s) schemes and literal private addresses, but resolve no DNS, so a public name
@@ -138,8 +141,9 @@ host, and never across a redirect.
 - **Pasting is `keystroke "v"`**, which assumes a Latin keyboard layout. The clipboard is restored `paste_settle_ms` + 50 ms
   after Cmd+V; an app that reads the pasteboard slowly (some web editors, remote desktops) may paste the restored URL
   instead. Raise `paste_settle_ms`.
-- **Errors never eat the paste:** on any failure the original Cmd+V is sent as a plain paste and the reason goes to
-  `~/.cache/pretty-paste/stderr.log`.
+- **Errors rarely eat the paste:** if anything fails *before* the paste keystroke is sent, the original Cmd+V is sent as a plain
+  paste and the reason goes to `~/.cache/pretty-paste/stderr.log`. Once the paste has been attempted, nothing is sent a second
+  time (that would paste twice). The launcher does not verify that the package imports, so a broken install pastes nothing.
 - Two very rapid presses can race on the clipboard; there is no lock.
 
 ## Results: label prediction against the maintainer's real labels
@@ -150,13 +154,14 @@ containing.
 | approach | match | close | match + close |
 |---|---|---|---|
 | `url` heuristic | 1 | 4 | 22% |
-| `title` (cleaned page title) | 4 | 6 | 43% |
+| `title` (cleaned page title) | 4 | 5 | 39% |
 | `llm`, Apple on-device model | 3 | 5 | 35% (and it refuses some inputs with a language guardrail error) |
 | `llm`, Haiku-class model (proxy: two subagent folds, each example left out of its own prompt) | 8 | 3 | 48% |
 
 The model number is a proxy rather than the real provider path, and n is small: read it as "the prompt works", not a
 benchmark. Many remaining misses need knowledge only the writer has ("the beat", "today's xkcd", the opening sentence of a
-short). `scripts/eval.py --mode llm` runs the real configured provider.
+short). `scripts/eval.py --mode llm` runs the configured provider (a stub `command` provider is enough to test the plumbing); it never
+fetches pages, using the titles saved in the examples file.
 
 ## Layout
 
@@ -164,7 +169,7 @@ short). `scripts/eval.py --mode llm` runs the real configured provider.
 bin/pretty-paste            sh launcher (finds python3 under Karabiner's minimal PATH, follows symlinks)
 src/pretty_paste/           urls.py (heuristics, tracking, label hygiene, Markdown) fetch.py llm.py field.py typist.py cli.py config.py
 config/                     config.toml, system-prompt.md
-helpers/apple-fm.swift      on-device model helper, compiled on first use into ~/.cache/pretty-paste/
+helpers/apple-fm.swift      on-device model helper, built by scripts/build-apple-helper.sh into ~/.cache/pretty-paste/
 karabiner/pretty-paste.json importable rules; scripts/karabiner-patch.py inserts them safely
 examples/                   real links with surrounding text (verbatim .md, structured .jsonl with fetched page titles)
 scripts/                    eval.py, enrich_examples.py, karabiner-patch.py

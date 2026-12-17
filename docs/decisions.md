@@ -6,7 +6,7 @@ Choices made while building, and why. Newest context last.
 |---|---|
 | Default mode | `url`: instant and offline. `title` and `llm` are opt-in in the config. |
 | Model-call budget | 1 second by default, configurable. On timeout the page title is used. |
-| Page-title fetch budget | 1 second by default, configurable. On timeout the URL guess is used. Worst case is fetch plus model, about 2 seconds. |
+| Page-title fetch budget | 1 second by default, configurable. On timeout the URL guess is used. The caller enforces the limit (a small grace on top), so stalled DNS or slow servers are abandoned. Worst case is fetch plus model, roughly 3 seconds. |
 | Slug capitalization | Keep slug words as they are (`slug_case = "preserve"`); title-casing is an option. |
 | Tracking parameters | Preserved by default. `[url] strip_tracking = true` removes only an explicit allow-list (`utm_*`, `fbclid`, `gclid`, ..., and `si` on YouTube/Spotify). Every other parameter, the fragment, and anything that looks signed is left alone, because removing a parameter a site needs (for example a Substack publication id) breaks the link. |
 | Second press "hop-out" | Built, off by default (`hop_out = false`). |
