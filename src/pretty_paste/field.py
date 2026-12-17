@@ -60,7 +60,7 @@ MAX_SELECTED_TEXT = 1000   # a selection larger than any label is not read in fu
 
 
 def read_selection(timeout: float = 0.6) -> Selection:
-    """Frontmost app and the caret/selection range, without reading any text (cheap, and nothing is sent anywhere)."""
+    """Frontmost app and the caret/selection range, reading only the selected text (cheap, and nothing is sent anywhere)."""
     try:
         out = subprocess.run(["osascript", "-e", _SELECTION], capture_output=True, text=True, timeout=timeout)
     except Exception:
