@@ -16,6 +16,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULTS: dict = {
+    # Where pretty-paste keeps its own files: the log, the "newest press" marker, hop-out state, the notification de-duplication
+    # record and the optional Apple helper. Must be absolute or start with "~". (The Karabiner rule's own stderr.log, a last
+    # resort for crashes before this file is read, stays at ~/.cache/pretty-paste/stderr.log: the rule cannot read this file.)
+    "cache_dir": "~/.cache/pretty-paste",
     # A comma-separated priority list ("llm, title, url") or a TOML array. All listed modes run at once; the label on screen is
     # always the answer of the earliest listed mode that has arrived, replaced in place as better ones come in.
     #   url   : instant guess from the URL alone (nothing may be listed after it)
@@ -66,15 +70,32 @@ DEFAULTS: dict = {
         "api_key_env": "",         # name of an env var holding the key; anthropic also tries ANTHROPIC_API_KEY, others never default
         "api_key_command": "",     # shell command printing the key, e.g. `security find-generic-password -s pretty-paste -w`
         "command": "",             # provider=command: reads JSON request on stdin, prints the label
-        "timeout_seconds": 1.0,   # model call; on timeout this mode has no answer (the model starts after the page fetch, so fetch + model)
+        "timeout_seconds": 5.0,   # model call; on timeout this mode has no answer (the model starts after the page fetch, so fetch + model)
         "max_tokens": 40,
         "temperature": 0.2,
         "system_prompt_file": "system-prompt.md",
         "examples_file": "",       # path to examples.jsonl used to fill {{examples}} in the prompt
         "max_examples": 12,
         "send_field_text": True,   # include text around the caret in the request
+        "apple_helper": "",        # provider=apple: path of the compiled helper; "" = <cache_dir>/apple-fm
     },
-    "log": {"enabled": False, "file": "~/.cache/pretty-paste/pretty-paste.log"},
+    # One line per hotkey press: the URL, the label and what each mode answered (so it holds URLs: see the README's privacy section).
+    # Errors are written even when the log is disabled.
+    "log": {
+        "enabled": True,
+        "file": "",                # "" = <cache_dir>/pretty-paste.log
+        "max_lines": 1000,         # the oldest lines are dropped as new ones are appended; 0 = never trim
+    },
+    # What to do, besides writing the log, when something goes wrong while you are using the hotkey.
+    "notify": {
+        # Any of: "notification" (a macOS banner), "sound", "dialog" (a window that takes focus: it can swallow what you type next),
+        # "command" (your own program: gets the text in $PRETTY_PASTE_ERROR and the kind in $PRETTY_PASTE_ERROR_KIND), "none".
+        "methods": ["notification"],
+        "repeat_after_minutes": 30,   # the same error is announced again only after this long (it is always logged); 0 = every time
+        "sound_file": "/System/Library/Sounds/Basso.aiff",
+        "dialog_seconds": 15,         # a dialog closes itself after this long
+        "command": "",
+    },
 }
 
 
@@ -108,6 +129,19 @@ class Config:
 
     def __getitem__(self, key):
         return self.data[key]
+
+    @property
+    def cache_dir(self) -> Path:
+        p = Path(self.data["cache_dir"]).expanduser()
+        return p if p.is_absolute() else Path.home() / p
+
+    @property
+    def log_path(self) -> Path:
+        name = self.data["log"]["file"]
+        if not name:
+            return self.cache_dir / "pretty-paste.log"
+        p = Path(name).expanduser()
+        return p if p.is_absolute() else self.cache_dir / p
 
     @property
     def base_dir(self) -> Path:

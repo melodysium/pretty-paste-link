@@ -12,6 +12,12 @@
 # The in-place replacement needs the label to be selectable: it is skipped for labels the tool cannot count exactly.
 mode = "url"
 
+# Where pretty-paste keeps its own files: the log, the "newest press" marker, hop-out state, the notification record and
+# the optional Apple helper. Absolute, or starting with "~".
+# (The Karabiner rule also appends crashes that happen before this file is read to ~/.cache/pretty-paste/stderr.log; that
+# path is written into the rule itself, so it does not follow this setting.)
+cache_dir = "~/.cache/pretty-paste"
+
 [url]
 strip_tracking = false      # true: drop utm_*, fbclid, gclid, ... (and `si` on YouTube/Spotify); nothing else is touched
 # extra_params = ["ref"]    # add your own names to strip
@@ -35,13 +41,16 @@ model = "haiku"             # claude_cli: alias or id; anthropic: a full model i
 # api_key_env = "MY_KEY_VAR"   # anthropic also tries ANTHROPIC_API_KEY; other providers only read what you name here
 # api_key_command = "security find-generic-password -s pretty-paste -w"
 # --- behaviour ---------------------------------------------------------------------------
-timeout_seconds = 1.0       # model call (it starts after the page fetch); on timeout this mode just has no answer
+timeout_seconds = 5.0       # model call (it starts after the page fetch); on timeout this mode just has no answer
 max_tokens = 40
 temperature = 0.2
 system_prompt_file = "system-prompt.md"   # edit this file to change the instructions
 examples_file = "../examples/examples.jsonl"   # fills {{examples}} in the prompt
 max_examples = 12
-send_field_text = true      # text around the caret, when readable via Accessibility
+# PRIVACY: this sends up to ~400 characters on each side of the caret to your provider, whatever app you are typing in (when
+# the app exposes it to the Accessibility API). Set it to false to keep your surrounding text out of every request. See the README.
+send_field_text = true
+# apple_helper = ""         # provider = "apple": path of the compiled helper (default: <cache_dir>/apple-fm)
 
 [fetch]
 timeout_seconds = 1.0       # page fetch (shared by title and llm); on timeout those modes have no page title
@@ -50,4 +59,21 @@ timeout_seconds = 1.0       # page fetch (shared by title and llm); on timeout t
 skip_hosts = []
 
 [log]
-enabled = false
+# One line per press: the URL, the label, the page title and what each mode answered (so the file holds the links you paste).
+# Errors are written even when this is false.
+enabled = true
+# file = ""                 # default: <cache_dir>/pretty-paste.log
+max_lines = 1000            # the oldest lines are dropped as new ones are appended; 0 = never trim
+
+[notify]
+# What to do about an error besides logging it (the log always gets it). Any of:
+#   "notification"  a macOS banner (does not take focus; macOS must allow notifications from the program that runs this)
+#   "sound"         plays sound_file
+#   "dialog"        a window that closes itself after dialog_seconds. It takes keyboard focus, so it can swallow what you type next
+#   "command"       runs `command` with the text in $PRETTY_PASTE_ERROR and the kind (model, crash, update) in $PRETTY_PASTE_ERROR_KIND
+#   "none"
+methods = ["notification"]
+repeat_after_minutes = 30   # the same error is announced again only after this long; 0 = every time
+# sound_file = "/System/Library/Sounds/Basso.aiff"
+# dialog_seconds = 15
+# command = ""

@@ -18,25 +18,25 @@ from pathlib import Path
 from . import activity
 from . import config as config_mod
 from . import field as field_mod
-from . import fetch, labeler, llm, modes as modes_mod, typist, urls
+from . import labeler, llm, logfile, modes as modes_mod, notify, typist, urls
 from .field import FieldContext
 from .labeler import Decision, Once, choose_label   # noqa: F401  (choose_label: used by scripts/eval.py and tests)
 from .modes import CONTINUE, DONE, DROPPED, SKIPPED
 
 
-def _state_path() -> Path:
-    return Path("~/.cache/pretty-paste/state.json").expanduser()
+def _state_path(cfg: config_mod.Config) -> Path:
+    return cfg.cache_dir / "state.json"
 
 
-def _active_path() -> Path:
-    return Path("~/.cache/pretty-paste/active").expanduser()
+def _active_path(cfg: config_mod.Config) -> Path:
+    return cfg.cache_dir / "active"
 
 
-def _claim() -> str:
+def _claim(cfg: config_mod.Config) -> str:
     """Mark this run as the newest hotkey press. Any run still waiting to replace a label sees that it has been superseded
     and stops: a second press means the user has moved on (or is pasting again), whatever the input checks can see."""
     token = f"{os.getpid()}-{time.time_ns()}"
-    path = _active_path()
+    path = _active_path(cfg)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".active.{os.getpid()}")
@@ -47,21 +47,23 @@ def _claim() -> str:
     return token
 
 
-def _is_current(token: str) -> bool:
+def _is_current(token: str, cfg: config_mod.Config) -> bool:
     try:
-        return _active_path().read_text() == token
+        return _active_path(cfg).read_text() == token
     except OSError:
         return False   # cannot tell: treat as superseded
 
 
 def _log(cfg: config_mod.Config, message: str) -> None:
-    lc = cfg["log"]
-    if not lc["enabled"]:
-        return
-    p = Path(lc["file"]).expanduser()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "a") as f:
-        f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {message}\n")
+    logfile.write(cfg, message)
+
+
+def _error_config(args: argparse.Namespace) -> config_mod.Config:
+    """The configuration for reporting a failure: the user's, or the built-in defaults when it is what failed to load."""
+    try:
+        return config_mod.load(args.config)
+    except Exception:
+        return config_mod.defaults()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -88,7 +90,7 @@ def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
     llm.reopen()
     try:
         return _run(args)
-    except Exception:
+    except Exception as e:
         traceback.print_exc(file=sys.stderr)  # Karabiner's rule appends stderr to ~/.cache/pretty-paste/stderr.log
         if not args.dry_run and not typist.attempted_paste:
             try:
@@ -96,16 +98,20 @@ def main(argv: list[str] | None = None, *, last_run: bool = False) -> int:
                 typist.plain_paste()
             except Exception:
                 traceback.print_exc(file=sys.stderr)
+        if not args.dry_run:   # after the fallback paste: the user's text comes first, the announcement second
+            notify.report_error(_error_config(args), "crash", f"{type(e).__name__}: {e}")
         return 1
     finally:
         llm.kill_outstanding(close=last_run)   # a model call abandoned by an early stop must not outlive the hotkey process
 
 
 def _run(args: argparse.Namespace) -> int:
-    cfg = config_mod.load(args.config)
     t_start = time.monotonic()
+    # The frontmost-app lookup does not depend on anything else: start it before the config and clipboard reads.
+    bundle_once = None if args.no_context else Once(field_mod.read_field, False, timeout=labeler.FIELD_LIMIT_S)
+    cfg = config_mod.load(args.config)
     listed_modes = modes_mod.parse_modes(args.mode if args.mode is not None else cfg["mode"])   # a bad list fails before anything is pasted
-    token = None if args.dry_run else _claim()
+    token = None if args.dry_run else _claim(cfg)
 
     clipboard = args.url if args.url is not None else typist.read_clipboard()
     url = urls.parse_clipboard_url(clipboard)
@@ -124,7 +130,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     # Second press shortly after a paste: hop the caret out past the link instead of pasting again.
-    state_file = _state_path()
+    state_file = _state_path(cfg)
     if tc["hop_out"] and not args.dry_run and state_file.is_file():
         try:
             st = json.loads(state_file.read_text())
@@ -143,7 +149,6 @@ def _run(args: argparse.Namespace) -> int:
     want_text = "llm" in modes and cfg["context"]["read_field_text"] and cfg["llm"]["send_field_text"] and not args.no_context
 
     # Everything slow starts now, in parallel: frontmost app, text around the caret, the page fetch (shared by title and llm).
-    bundle_once = None if args.no_context else Once(field_mod.read_field, False, timeout=labeler.FIELD_LIMIT_S)
     text_once = Once(field_mod.read_field, True, timeout=labeler.FIELD_LIMIT_S) if want_text else None
     needs_fetch = bool({"title", "llm"} & set(modes)) and not args.no_fetch
     fetch_once = labeler.start_fetch(url, cfg) if needs_fetch else None
@@ -164,7 +169,7 @@ def _run(args: argparse.Namespace) -> int:
         "llm": llm_job,
     }
     display = Display(url=url, cfg=cfg, args=args, clipboard=clipboard, bundle_once=bundle_once, dry=args.dry_run, state_file=state_file,
-                      current=(lambda: _is_current(token)) if token else (lambda: True))
+                      current=(lambda: _is_current(token, cfg)) if token else (lambda: True), t0=t_start)
 
     if args.label is not None:
         events, shown = [], None
@@ -194,6 +199,7 @@ def _run(args: argparse.Namespace) -> int:
         traceback.print_exc(file=sys.stderr)
     if notes.get("llm_error"):
         print(f"pretty-paste: model call failed: {notes['llm_error']}", file=sys.stderr)
+        notify.report_error(cfg, "model", f"Model call failed: {notes['llm_error']}")
     return 0
 
 
@@ -201,9 +207,10 @@ class Display:
     """Puts labels on screen: the first paste, then in-place replacements while nothing has moved."""
 
     def __init__(self, *, url: str, cfg: config_mod.Config, args: argparse.Namespace, clipboard: str, bundle_once, dry: bool,
-                 state_file: Path, current=lambda: True):
+                 state_file: Path, current=lambda: True, t0: float | None = None):
         self.url, self.cfg, self.args, self.clipboard, self.bundle_once, self.dry, self.state_file = url, cfg, args, clipboard, bundle_once, dry, state_file
         self.current = current       # False once a newer hotkey press has superseded this run
+        self.t0 = t0                 # when the run started (monotonic), for the timing record
         self.pasted = False
         self.label = ""
         self.report: dict = {}
@@ -225,11 +232,16 @@ class Display:
                 raise
             traceback.print_exc(file=sys.stderr)   # a failed upgrade must not undo or repeat the paste that already happened
             self.notes["dropped"] = f"{mode}: {type(e).__name__}: {e}"
+            notify.report_error(self.cfg, "update", f"Could not update the label ({mode}): {type(e).__name__}: {e}")
             return DROPPED
 
     def _first(self, mode: str, label: str) -> str:
         cfg, args, tc = self.cfg, self.args, self.cfg["typing"]
+        t_wait = time.monotonic()
         ctx = (self.bundle_once.wait() if self.bundle_once else None) or FieldContext()
+        timing = {"app_lookup_wait_ms": round((time.monotonic() - t_wait) * 1000)}
+        if self.t0 is not None:
+            timing["start_to_paste_ms"] = round((time.monotonic() - self.t0) * 1000)   # process start-up before this point is not counted
         self.bundle = ctx.bundle_id
         label = urls.clean_label(label)
         suppress = args.no_embed or (not args.embed and ctx.bundle_id in cfg["discord"]["no_embed_bundle_ids"])
@@ -242,6 +254,7 @@ class Display:
         else:
             self.facts = typist.execute(plan, settle_ms=tc["paste_settle_ms"], modifier_timeout_ms=tc["modifier_release_timeout_ms"],
                                         restore_text=self.clipboard if (tc["restore_clipboard"] and args.url is None) else None)
+            self.facts["timing"] = {**timing, **self.facts.get("timing", {})}
         self.pasted, self.label = True, label
         positioned = self.facts["arrows_sent"]
         self.selected = positioned and plan.select_left > 0
@@ -272,7 +285,10 @@ class Display:
                 if sel.ok and (self.bundle is None or sel.bundle_id == self.bundle) and (sel.length is None or sel.length == self.expected_selection):
                     break
             else:
-                self.notes["not_replaceable"] = "could not confirm the selection after the paste (read failed, other app, or a different selection)"
+                self.notes["not_replaceable"] = (
+                    "could not confirm the selection after the paste: "
+                    f"read {'ok' if sel.ok else 'failed'}, app {sel.bundle_id!r} (expected {self.bundle!r}), "
+                    f"selection length {sel.length!r} (expected {self.expected_selection})")
                 return False
         except Exception:
             traceback.print_exc(file=sys.stderr)

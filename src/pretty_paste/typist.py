@@ -132,18 +132,25 @@ def execute(plan: Plan, *, settle_ms: int, modifier_timeout_ms: int, restore_tex
 
     The clipboard is restored even when the keystrokes fail, so a failed press never leaves the link text there.
     """
+    t0 = time.monotonic()
     released = wait_modifiers_released(modifier_timeout_ms)
+    t1 = time.monotonic()
     if not released:
         # Arrow keys would combine with the held modifier; paste only and leave the caret at the end.
         plan = Plan(text=plan.text, lefts=0, select_left=0)
     if plan.text:
         write_clipboard(plan.text)
+    t2 = time.monotonic()
     try:
         run_applescript(applescript(plan, settle_ms))
     finally:
+        t3 = time.monotonic()
         if plan.text:
             _restore_clipboard(plan.text, restore_text)
-    return {"modifiers_released": released, "arrows_sent": released and plan.lefts > 0}
+    ms = lambda a, b: round((b - a) * 1000)   # noqa: E731
+    # modifier_wait: waiting for you to let go of Cmd/Shift (the arrow keys would combine with them); keystrokes: the whole osascript run
+    return {"modifiers_released": released, "arrows_sent": released and plan.lefts > 0,
+            "timing": {"modifier_wait_ms": ms(t0, t1), "clipboard_ms": ms(t1, t2), "keystrokes_ms": ms(t2, t3)}}
 
 
 def plan_replace(label_markup: str, label_exact: bool, label_chars: int, *, old_selected: bool, old_len: int, select_label: bool) -> Plan:

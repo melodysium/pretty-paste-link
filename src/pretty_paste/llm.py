@@ -16,8 +16,6 @@ import re
 import signal
 import subprocess
 import threading
-import urllib.error
-import urllib.request
 from urllib.parse import urlsplit, urlunsplit
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -192,12 +190,13 @@ def _api_key(lc: dict, default_env: str = "") -> str | None:
     return os.environ.get(lc.get("api_key_env") or default_env or "-") or None
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k):
-        return None   # urllib would forward Authorization / x-api-key to the new host
-
-
 def _post_json(url: str, headers: dict, body: dict, timeout: float) -> dict:
+    import urllib.request   # only the API providers need it: importing it costs ~20 ms on every hotkey press
+
+    class _NoRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None   # urllib would forward Authorization / x-api-key to the new host
+
     p = urlsplit(url)
     authed = any(k.lower() in ("authorization", "x-api-key") for k in headers)
     if authed and p.scheme != "https" and (p.hostname or "") not in ("localhost", "127.0.0.1", "::1"):
@@ -258,7 +257,7 @@ def _claude_cli(system: str, user: str, lc: dict) -> str:
 
 
 def _apple(system: str, user: str, lc: dict) -> str:
-    helper = ensure_apple_helper()
+    helper = ensure_apple_helper(lc.get("apple_helper") or None)
     payload = json.dumps({"system": system, "user": user, "max_tokens": lc["max_tokens"], "temperature": lc["temperature"]})
     out = _run_shell([str(helper)], payload, lc["timeout_seconds"], shell=False)
     if out.returncode != 0:
@@ -266,9 +265,9 @@ def _apple(system: str, user: str, lc: dict) -> str:
     return out.stdout
 
 
-def ensure_apple_helper() -> Path:
+def ensure_apple_helper(path: str | Path | None = None) -> Path:
     """The compiled helper must already exist: compiling takes seconds and must never happen on a hotkey press."""
-    exe = Path("~/.cache/pretty-paste/apple-fm").expanduser()
+    exe = Path(path or "~/.cache/pretty-paste/apple-fm").expanduser()
     if not exe.is_file():
         raise RuntimeError("apple helper not built: run scripts/build-apple-helper.sh once")
     return exe
@@ -287,6 +286,8 @@ def predict(req: Request, cfg: Config) -> str | None:
             with_field=lc["send_field_text"],
             side_chars=cfg["context"]["max_chars_each_side"],
         )
+        if lc["provider"] == "apple" and not lc.get("apple_helper"):
+            lc = {**lc, "apple_helper": str(cfg.cache_dir / "apple-fm")}   # the helper lives with the rest of the cache
         raw = PROVIDERS[lc["provider"]](system, user, lc)
         return sanitize(raw)
     except Exception as e:  # network, timeout, auth, bad config: all degrade to the fallback label
