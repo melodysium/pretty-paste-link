@@ -292,7 +292,7 @@ class Display:
                 self.notes["not_replaceable"] = (
                     "could not confirm the selection after the paste: "
                     f"read {'ok' if sel.ok else 'failed'}, app {sel.bundle_id!r} (expected {self.bundle!r}), "
-                    f"selection location {sel.location!r} length {sel.length!r} (expected length {self.expected_selection}), "
+                    f"selection location {sel.location!r} length {sel.length!r} (expected length {self.expected_selection})"
                     # what the selection holds is the user's own text in the failing cases, so only its size and whether it matched are logged
                     + ("" if sel.text is None else f", selected text {'matches' if sel.text == self._label_text() else 'differs'} ({len(sel.text)} characters)"))
                 return False
