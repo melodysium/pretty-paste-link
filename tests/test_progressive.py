@@ -22,7 +22,6 @@ os.environ["PRETTY_PASTE_LINK_CONFIG"] = _EMPTY.name
 class Args:
     url = None
     no_embed = False
-    embed = False
     no_context = False
 
 
@@ -108,6 +107,16 @@ class Replace(Typing):
         self.assertEqual(self.first(d), CONTINUE)
         self.assertEqual(self.replace(d, "Better"), CONTINUE)
         self.assertEqual(self.sent[-1][0], "replace")
+
+    def test_the_pasted_text_does_not_depend_on_the_app_in_front(self):
+        for app in ("com.hnc.Discord", "com.example.App", None):
+            d = make_display(bundle=app, dry=True)
+            self.first(d)
+            self.assertEqual(d.report["text"], "[a b](https://e.com/a)", app)
+        d = make_display(bundle="com.hnc.Discord", dry=True)
+        d.args.no_embed = True      # the hotkey, not the app, asks for the angle brackets
+        self.first(d)
+        self.assertEqual(d.report["text"], "[a b](<https://e.com/a>)")
 
     def test_no_replacement_when_arrows_could_not_be_sent(self):
         self.arrows = False
