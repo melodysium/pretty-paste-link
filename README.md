@@ -38,7 +38,7 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Eval harness against the maintainer's real labels | built (results below) |
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
 | Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
-| Several modes at once, replacing the label in place (`mode = "llm, title, url"`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live twice in Firefox, where the first paste worked but **no replacement happened** (the check that the label is still selected could not be confirmed; the log now says why) |
+| Several modes at once, replacing the label in place (`mode = ["llm", "title", "url"]`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live twice in Firefox, where the first paste worked but **no replacement happened** (the check that the label is still selected could not be confirmed; the log now says why) |
 | Reading the text around the caret (Accessibility API) | written and parser-tested; **not run live** |
 | Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; **a real macOS banner has not been seen** |
 
@@ -61,9 +61,9 @@ for Cmd/Shift/Option/Ctrl to be released first.
 | `title` | the page's title (oEmbed for YouTube/Spotify, otherwise `og:title` or `<title>`) with a trailing site name removed | one HTTP request, 1 s timeout (configurable) |
 | `llm` | a model that sees the URL, the page title and channel, and the text before and after the caret | the same page fetch as `title`, then the model call |
 
-`mode` is a priority list, comma-separated (`mode = "llm, title, url"`) or a TOML array (`mode = ["llm", "title", "url"]`), and all
+`mode` is a priority list, a TOML array (`mode = ["llm", "title", "url"]`; a comma-separated string such as `"llm, title, url"` is also accepted, and is what `--mode` takes), and all
 listed modes start at once. The first answer is pasted immediately; whenever a mode that is *earlier* in the list answers, it replaces
-the label in place. With `"llm, title, url"` you get the URL guess instantly, then the page title when the fetch returns, then the
+the label in place. With `["llm", "title", "url"]` you get the URL guess instantly, then the page title when the fetch returns, then the
 model's label when it does. A mode with no answer (timeout, failure, no title) is skipped. If no listed mode answers, the plain URL
 guess is pasted. Rules, checked when the config loads: each mode at most once, and nothing after `url` (it always answers
 instantly, so a later mode could never be shown). `llm` always includes the page fetch (a model that has read the title does much

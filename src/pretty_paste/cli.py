@@ -1,6 +1,6 @@
 """Entry point: read the clipboard, decide the label, paste `[label](url)`, leave the label selected.
 
-With several modes listed (`mode = "llm, title, url"`) they all run at once: the first answer is pasted, and each better
+With several modes listed (`mode = ["llm", "title", "url"]`) they all run at once: the first answer is pasted, and each better
 answer (an earlier mode in the list) replaces the label in place, as long as the user has not typed, clicked or moved on.
 """
 

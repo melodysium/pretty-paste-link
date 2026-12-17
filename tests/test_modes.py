@@ -288,5 +288,15 @@ class Orchestrate(unittest.TestCase):
         gate.set()
 
 
+class StructuredDefault(unittest.TestCase):
+    def test_the_default_and_the_committed_config_are_arrays(self):
+        import tomllib
+        from pretty_paste import config
+        self.assertIsInstance(config.DEFAULTS["mode"], list)
+        with open(config.REPO_ROOT / "config" / "config.toml", "rb") as f:
+            self.assertIsInstance(tomllib.load(f)["mode"], list)
+        self.assertEqual(parse_modes(config.DEFAULTS["mode"]), ["url"])
+
+
 if __name__ == "__main__":
     unittest.main()

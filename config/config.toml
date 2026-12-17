@@ -2,15 +2,16 @@
 # Only keys you set are overridden; everything else falls back to the built-in defaults
 # (see src/pretty_paste/config.py for the full list).
 
-# What produces the display text: one mode, or a comma-separated priority list ("llm, title, url").
+# What produces the display text: a priority list of modes, best first, e.g. ["llm", "title", "url"]. (A single name or a
+# comma-separated string such as "llm, title, url" still works.)
 #   "url"   : instant guess from the URL alone (default; no network). Nothing may be listed after it.
 #   "title" : the page's title (one web fetch)
 #   "llm"   : ask a model. It always sees the page title too, so it waits for the same web fetch.
 # With a list, every mode starts at once. The first answer is pasted straight away; whenever a mode that is *earlier* in the
 # list answers, it replaces the label in place, unless you have typed, clicked or switched apps by then (then nothing more
-# changes). So "llm, title, url" shows the URL guess instantly, then the page title, then the model's label.
+# changes). So ["llm", "title", "url"] shows the URL guess instantly, then the page title, then the model's label.
 # The in-place replacement needs the label to be selectable: it is skipped for labels the tool cannot count exactly.
-mode = "url"
+mode = ["url"]
 
 # Where pretty-paste keeps its own files: the log, the "newest press" marker, hop-out state, the notification record and
 # the optional Apple helper. Absolute, or starting with "~".

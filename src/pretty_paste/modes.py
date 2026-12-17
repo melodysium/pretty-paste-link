@@ -1,6 +1,6 @@
-"""The `mode` setting: an ordered, comma-separated list of label sources that all run at once.
+"""The `mode` setting: an ordered list of label sources that all run at once.
 
-    mode = "llm, title, url"
+    mode = ["llm", "title", "url"]      (the string "llm, title, url" is accepted too, and is what --mode takes)
 
 The list is a priority order. Every listed mode starts immediately; the label on screen is always the answer of the
 earliest listed mode that has arrived so far, so a later (usually faster) mode shows first and is replaced when an

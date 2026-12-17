@@ -20,12 +20,12 @@ DEFAULTS: dict = {
     # record and the optional Apple helper. Must be absolute or start with "~". (The Karabiner rule's own stderr.log, a last
     # resort for crashes before this file is read, stays at ~/.cache/pretty-paste/stderr.log: the rule cannot read this file.)
     "cache_dir": "~/.cache/pretty-paste",
-    # A comma-separated priority list ("llm, title, url") or a TOML array. All listed modes run at once; the label on screen is
+    # A priority list (a TOML array such as ["llm", "title", "url"]; a comma-separated string still works). All listed modes run at once; the label on screen is
     # always the answer of the earliest listed mode that has arrived, replaced in place as better ones come in.
     #   url   : instant guess from the URL alone (nothing may be listed after it)
     #   title : the page's <title>/og:title
     #   llm   : ask a model; it always sees the page title too (the fetch is part of this mode)
-    "mode": "url",
+    "mode": ["url"],
     "url": {
         # Remove well-known tracking parameters from the pasted URL. Off by default (the URL is pasted exactly as copied).
         # Conservative on purpose: only an explicit allow-list is ever removed; every other parameter, the fragment,
