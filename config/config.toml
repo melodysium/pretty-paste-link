@@ -1,6 +1,6 @@
-# pretty-paste configuration. Copy to ~/.config/pretty-paste/config.toml to override per machine.
+# pretty-paste-link configuration. Copy to ~/.config/pretty-paste-link/config.toml to override per machine.
 # Only keys you set are overridden; everything else falls back to the built-in defaults
-# (see src/pretty_paste/config.py for the full list).
+# (see src/pretty_paste_link/config.py for the full list).
 
 # What produces the display text: a priority list of modes, best first, e.g. ["llm", "title", "url"]. (A single name or a
 # comma-separated string such as "llm, title, url" still works.)
@@ -13,11 +13,11 @@
 # The in-place replacement needs the label to be selectable: it is skipped for labels the tool cannot count exactly.
 mode = ["url"]
 
-# Where pretty-paste keeps its own files: the log, the "newest press" marker, hop-out state, the notification record and
+# Where pretty-paste-link keeps its own files: the log, the "newest press" marker, hop-out state, the notification record and
 # the optional Apple helper. Absolute, or starting with "~".
-# (The Karabiner rule also appends crashes that happen before this file is read to ~/.cache/pretty-paste/stderr.log; that
+# (The Karabiner rule also appends crashes that happen before this file is read to ~/.cache/pretty-paste-link/stderr.log; that
 # path is written into the rule itself, so it does not follow this setting.)
-cache_dir = "~/.cache/pretty-paste"
+cache_dir = "~/.cache/pretty-paste-link"
 
 [url]
 strip_tracking = false      # true: drop utm_*, fbclid, gclid, ... (and `si` on YouTube/Spotify); nothing else is touched
@@ -40,7 +40,7 @@ model = "haiku"             # claude_cli: alias or id; anthropic: a full model i
 # base_url = "http://localhost:11434/v1"      # openai_compatible (Ollama shown)
 # --- credentials (never put the key itself in this file) ------------------------------------
 # api_key_env = "MY_KEY_VAR"   # anthropic also tries ANTHROPIC_API_KEY; other providers only read what you name here
-# api_key_command = "security find-generic-password -s pretty-paste -w"
+# api_key_command = "security find-generic-password -s pretty-paste-link -w"
 # --- behaviour ---------------------------------------------------------------------------
 timeout_seconds = 5.0       # model call (it starts after the page fetch); on timeout this mode just has no answer
 max_tokens = 40
@@ -63,20 +63,20 @@ skip_hosts = []
 # One line per press: the URL, the label, the page title and what each mode answered (so the file holds the links you paste).
 # Errors are written even when this is false.
 enabled = true
-# file = ""                 # default: <cache_dir>/pretty-paste.log
+# file = ""                 # default: <cache_dir>/pretty-paste-link.log
 max_lines = 1000            # the oldest lines are dropped as new ones are appended; 0 = never trim
 
 [notify]
 # What to do about an error besides logging it (the log always gets it). Any of:
 #   "notification"  a macOS notification that takes no focus; click it (or pick "Show error log") to reveal the log, or pick "Show config".
 #                   Needs the helper app: run scripts/build-notify-helper.sh once. The first notification makes macOS ask whether it may
-#                   notify (it asks once; after a "Don't Allow" only System Settings > Notifications > pretty-paste-notify can change it).
+#                   notify (it asks once; after a "Don't Allow" only System Settings > Notifications > pretty-paste-link-notify can change it).
 #                   When it cannot be shown (not built, or not allowed) a dialog is shown instead, saying why, with buttons for the
-#                   log, this config and the notification settings. `pretty-paste --test-notify` shows what you have configured.
+#                   log, this config and the notification settings. `pretty-paste-link --test-notify` shows what you have configured.
 #   "sound"         plays sound_file
 #   "dialog"        a window with "Show log", "Open config" (each only when that file exists) and "OK" buttons that closes itself
 #                   after dialog_seconds. It takes keyboard focus, so it can swallow what you type next
-#   "command"       runs `command` with the text in $PRETTY_PASTE_ERROR and the kind (model, crash, update) in $PRETTY_PASTE_ERROR_KIND
+#   "command"       runs `command` with the text in $PRETTY_PASTE_LINK_ERROR and the kind (model, crash, update) in $PRETTY_PASTE_LINK_ERROR_KIND
 #   "none"
 methods = ["notification"]
 repeat_after_minutes = 0    # 0 = announce every time; N = the same error is announced again only after N minutes (always logged)

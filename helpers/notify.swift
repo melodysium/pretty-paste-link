@@ -1,10 +1,10 @@
-// A notification with actions, for pretty-paste's error announcements: "Show error log" (also what a click on the notification
+// A notification with actions, for pretty-paste-link's error announcements: "Show error log" (also what a click on the notification
 // does), "Show config" and "Dismiss". It takes no keyboard focus, unlike a dialog. `osascript` cannot do this: its banners belong to
 // Script Editor, and clicking one opens that.
 //
-// usage: pretty-paste-notify --message TEXT [--title T] [--subtitle S] [--log PATH] [--config PATH] [--wait SECONDS]
-//        pretty-paste-notify --alert --message TEXT [--log PATH] [--config PATH] [--settings] [--wait SECONDS]
-//        pretty-paste-notify --status
+// usage: pretty-paste-link-notify --message TEXT [--title T] [--subtitle S] [--log PATH] [--config PATH] [--wait SECONDS]
+//        pretty-paste-link-notify --alert --message TEXT [--log PATH] [--config PATH] [--settings] [--wait SECONDS]
+//        pretty-paste-link-notify --status
 // The first line printed on stdout says how posting went: "asking" (macOS is showing its permission question), then "posted";
 // "denied" (notifications are off for this app: macOS asks only once, afterwards only System Settings can change it);
 // or "error: ...". --alert shows a window instead (with up to four buttons, which AppleScript's dialog cannot) and prints nothing.
@@ -34,7 +34,7 @@ final class Delegate: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-let settingsURL = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.pretty-paste.notify"
+let settingsURL = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.pretty-paste-link.notify"
 
 func say(_ line: String) {   // one status line for the program that started us, then flush (it may stop reading at once)
     print(line)
@@ -71,7 +71,7 @@ func post(_ message: String) {
     actions.append(UNNotificationAction(identifier: "dismiss", title: "Dismiss", options: []))
     center.setNotificationCategories([UNNotificationCategory(identifier: "error", actions: actions, intentIdentifiers: [], options: [.customDismissAction])])
     let content = UNMutableNotificationContent()
-    content.title = argument("--title") ?? "pretty-paste"
+    content.title = argument("--title") ?? "pretty-paste-link"
     if let s = argument("--subtitle") { content.subtitle = s }
     content.body = message
     content.categoryIdentifier = "error"
@@ -91,7 +91,7 @@ func post(_ message: String) {
 func showAlert(_ message: String) {
     // The first button added is the rightmost and the default one (Return): OK, so a stray key press only dismisses it.
     let alert = NSAlert()
-    alert.messageText = argument("--title") ?? "pretty-paste"
+    alert.messageText = argument("--title") ?? "pretty-paste-link"
     alert.informativeText = message
     alert.addButton(withTitle: "OK")
     var others: [String] = []

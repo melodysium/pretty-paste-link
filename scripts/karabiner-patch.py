@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Insert the pretty-paste rules at the TOP of the selected profile in a karabiner.json.
+"""Insert the pretty-paste-link rules at the TOP of the selected profile in a karabiner.json.
 
 Order matters: Karabiner uses the first matching manipulator, and an existing `CAPS + V` rule with
 `optional: any` would otherwise swallow CAPS+Cmd+V. By default this only prints the patched JSON (or
@@ -54,7 +54,7 @@ def text_patch(original: str, new_rules: list[dict]) -> str:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", type=Path, default=DEFAULT_TARGET)
-    ap.add_argument("--rules", type=Path, default=ROOT / "karabiner" / "pretty-paste.json")
+    ap.add_argument("--rules", type=Path, default=ROOT / "karabiner" / "pretty-paste-link.json")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--diff", action="store_true")
     ap.add_argument("--apply", action="store_true")

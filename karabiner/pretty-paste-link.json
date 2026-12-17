@@ -1,8 +1,8 @@
 {
-    "title": "pretty-paste: CAPS + Cmd + V pastes a clipboard URL as a Markdown inline link",
+    "title": "pretty-paste-link: CAPS + Cmd + V pastes a clipboard URL as a Markdown inline link",
     "rules": [
         {
-            "description": "pretty-paste: CAPS+Cmd+Shift+V = [label](<url>) (no embed card, for Discord)",
+            "description": "pretty-paste-link: CAPS+Cmd+Shift+V = [label](<url>) (no embed card, for Discord)",
             "manipulators": [
                 {
                     "conditions": [
@@ -13,14 +13,14 @@
                         "modifiers": { "mandatory": ["command", "shift"] }
                     },
                     "to": [
-                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste\" && \"$HOME/.local/bin/pretty-paste\" --no-embed 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste-link\" && \"$HOME/.local/bin/pretty-paste-link\" --no-embed 2>>\"$HOME/.cache/pretty-paste-link/stderr.log\"" }
                     ],
                     "type": "basic"
                 }
             ]
         },
         {
-            "description": "pretty-paste: CAPS+Cmd+V = [label](url) with the label selected",
+            "description": "pretty-paste-link: CAPS+Cmd+V = [label](url) with the label selected",
             "manipulators": [
                 {
                     "conditions": [
@@ -31,7 +31,7 @@
                         "modifiers": { "mandatory": ["command"] }
                     },
                     "to": [
-                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste\" && \"$HOME/.local/bin/pretty-paste\" 2>>\"$HOME/.cache/pretty-paste/stderr.log\"" }
+                        { "shell_command": "mkdir -p \"$HOME/.cache/pretty-paste-link\" && \"$HOME/.local/bin/pretty-paste-link\" 2>>\"$HOME/.cache/pretty-paste-link/stderr.log\"" }
                     ],
                     "type": "basic"
                 }
