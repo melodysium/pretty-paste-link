@@ -39,7 +39,7 @@ manual workflow it replaces, and the real examples it was designed against are i
 | Karabiner rules and a non-destructive patcher | built; pass `karabiner_cli --lint-complex-modifications`; installed by the maintainer |
 | Live typing into an app (paste, arrow keys, label selection, timing) | tried informally by the maintainer, reported working; no systematic testing |
 | Several modes at once, replacing the label in place (`mode = ["llm", "title", "url"]`) | built; unit tested with all keystrokes, clipboard and input queries stubbed; run live in Firefox: the first version refused every replacement because Firefox reports a selection range one character longer than its text; after comparing the selected text instead, the maintainer reports it works |
-| Reading the text around the caret (Accessibility API) | parser-tested; works for the maintainer in Firefox, not tried in other apps |
+| Reading the text around the caret (Accessibility API) | parser-tested; the selected-text read (used to confirm the label) works for the maintainer in Firefox; the read of the text around the caret is not confirmed in any app |
 | Error notifications (banner, sound, dialog, command), log trimming, `cache_dir` | built; unit tested with every notifier stubbed; the maintainer has seen the dialogs and the helper's notification path work; not verified: the helper started by Karabiner, a click after the helper has exited, a helper that dies before it says anything (now a fallback, untested live) |
 
 ## How it works
