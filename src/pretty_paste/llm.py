@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlunsplit
@@ -128,11 +129,28 @@ def sanitize(raw: str, max_len: int = 100) -> str | None:
 
 # --------------------------------------------------------------------------- providers
 
+_children: set = set()
+_children_lock = threading.Lock()
+
+
+def kill_outstanding() -> None:
+    """Kill any model/key child still running (the hotkey process is about to exit and its timers die with it)."""
+    with _children_lock:
+        procs = list(_children)
+    for proc in procs:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
 def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> subprocess.CompletedProcess:
     """A child with a timeout can hang on grandchildren holding the pipes; run it in its own process group and kill the group.
     `cmd` is a shell string (shell=True) or an argv list (shell=False)."""
     proc = subprocess.Popen(cmd, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, start_new_session=True)
+    with _children_lock:
+        _children.add(proc)
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -142,6 +160,9 @@ def _run_shell(cmd, stdin: str | None, timeout: float, shell: bool = True) -> su
             pass
         proc.communicate()
         raise
+    finally:
+        with _children_lock:
+            _children.discard(proc)
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
