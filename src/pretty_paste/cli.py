@@ -227,6 +227,7 @@ class Display:
         self.label_chars = 0
         self.expected_selection = 0  # UTF-16 units the Accessibility selection should have if nothing has moved
         self.label_start: int | None = None   # where the label begins (UTF-16 offset), when the app reports positions
+        self.skew = 0               # how much longer than the label the app's reported selection length is (Firefox: 1), see _confirms_label
 
     def show(self, mode: str, label: str, *, first: bool, final: bool = True) -> str:
         try:
@@ -285,17 +286,20 @@ class Display:
                 if attempt:
                     time.sleep(0.1)
                 sel = field_mod.read_selection()
-                if sel.ok and (self.bundle is None or sel.bundle_id == self.bundle) and (sel.length is None or sel.length == self.expected_selection):
+                if sel.ok and (self.bundle is None or sel.bundle_id == self.bundle) and self._confirms_label(sel):
                     break
             else:
                 self.notes["not_replaceable"] = (
                     "could not confirm the selection after the paste: "
                     f"read {'ok' if sel.ok else 'failed'}, app {sel.bundle_id!r} (expected {self.bundle!r}), "
-                    f"selection length {sel.length!r} (expected {self.expected_selection})")
+                    f"selection location {sel.location!r} length {sel.length!r} (expected length {self.expected_selection}), "
+                    f"selected text {None if sel.text is None else sel.text[:60]!r} (expected {self._label_text()[:60]!r})")
                 return False
         except Exception:
             traceback.print_exc(file=sys.stderr)
             return False
+        if self.selected and sel.text is not None and sel.length is not None:
+            self.skew = sel.length - self.expected_selection   # the text is exactly the label: the range's extra length is the app's own quirk
         self.anchor = sel
         if self.bundle is None:
             self.bundle = sel.bundle_id   # the early app lookup timed out; the one just made knows
@@ -304,12 +308,24 @@ class Display:
             self.label_start = sel.location if self.selected else sel.location - own
         return True
 
+    def _label_text(self) -> str:
+        """The label as it sits in the document (escaped), which is what a selection over it contains."""
+        return urls._escape_label(self.label)
+
+    def _confirms_label(self, sel) -> bool:
+        """Is the selection just after the first paste the label we meant to select (or, with select_label off, an empty one)?
+        The text itself decides when the app reports it: Firefox reports a selection range one longer than the text it
+        selected, so comparing lengths alone would refuse every replacement there. Otherwise the length decides."""
+        if self.selected and sel.text is not None:
+            return sel.text == self._label_text()
+        return sel.length is None or sel.length == self.expected_selection
+
     def _expected_range(self) -> tuple[int, int] | None:
         """(location, length) the selection should have now, or None when the app reports no positions."""
         if self.label_start is None:
             return None
         own = len(urls._escape_label(self.label).encode("utf-16-le")) // 2
-        return (self.label_start, own) if self.selected else (self.label_start + own, 0)
+        return (self.label_start, own + self.skew) if self.selected else (self.label_start + own, 0)
 
     def _precheck(self) -> bool:
         if not self.current():
@@ -332,7 +348,12 @@ class Display:
         if not sel.ok or (self.bundle and sel.bundle_id != self.bundle):
             return no("the frontmost app changed or could not be read")
         expected = self._expected_range()
-        if self.anchor.length is not None and (expected is None or (sel.location, sel.length) != expected):
+        if self.selected and self.anchor.text is not None and sel.text is not None:
+            if expected is not None and sel.location != expected[0]:
+                return no("the selection is not where it was left")
+            if sel.text != self._label_text():
+                return no("the selected text is not the label")
+        elif self.anchor.length is not None and (expected is None or (sel.location, sel.length) != expected):
             return no("the selection is not where it was left")
         if not activity.untouched_since(self.baseline):
             return no("a key or click happened since the last edit")

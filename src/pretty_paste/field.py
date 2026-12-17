@@ -37,6 +37,10 @@ tell application "System Events"
     set f to value of attribute "AXFocusedUIElement" of p
     set r to value of attribute "AXSelectedTextRange" of f
     set out to out & linefeed & (item 1 of r as text) & linefeed & (item 2 of r as text)
+    try
+      set selText to value of attribute "AXSelectedText" of f
+      if selText is not missing value then set out to out & linefeed & "T:" & selText
+    end try
   end try
   return out
 end tell
@@ -49,6 +53,10 @@ class Selection:
     bundle_id: str | None = None
     location: int | None = None   # None: the app does not say (many Electron apps)
     length: int | None = None
+    text: str | None = None       # the selected text itself, when the app reports it (it can disagree with the range: see cli.Display)
+
+
+MAX_SELECTED_TEXT = 1000   # a selection larger than any label is not read in full
 
 
 def read_selection(timeout: float = 0.6) -> Selection:
@@ -59,10 +67,13 @@ def read_selection(timeout: float = 0.6) -> Selection:
         return Selection(ok=False)
     if out.returncode != 0:
         return Selection(ok=False)
-    lines = out.stdout.rstrip("\n").split("\n")
+    body = out.stdout[:-1] if out.stdout.endswith("\n") else out.stdout   # osascript adds one newline; the text may contain its own
+    lines = body.split("\n", 3)
     sel = Selection(bundle_id=lines[0].strip() or None)
     if len(lines) >= 3 and re.fullmatch(r"\d+", lines[1].strip()) and re.fullmatch(r"\d+", lines[2].strip()):
         sel.location, sel.length = int(lines[1]), int(lines[2])
+        if len(lines) == 4 and lines[3].startswith("T:") and len(lines[3]) <= MAX_SELECTED_TEXT + 2:
+            sel.text = lines[3][2:]
     return sel
 
 
