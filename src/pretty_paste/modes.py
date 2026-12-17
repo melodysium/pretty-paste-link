@@ -98,15 +98,41 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
     pending = set(modes)
     shown: int | None = None
     events: list[Event] = []
-    while pending:
+
+    def offer(force_final: bool = False) -> bool:
+        """Show the best answer that beats what is on screen, trying the next best when one is skipped for good.
+        False when the run must stop (the label went up and `show` said DONE, or it was not applied: DROPPED)."""
+        nonlocal shown
+        while True:
+            better = [order[m] for m in results if shown is None or order[m] < shown]
+            if not better:
+                return True
+            best = min(better)
+            best_mode = modes[best]
+            final = force_final or all(order[p] > best for p in pending)   # nothing still pending could beat this label
+            verdict = show(best_mode, results[best_mode], first=shown is None, final=final)
+            at = round((clock() - t0) * 1000)
+            if verdict == SKIPPED:
+                if not final:
+                    return True    # held back: a better answer is still coming, and this one stays eligible
+                results.pop(best_mode, None)   # nothing can change the answer to this one: go on to the next best
+                continue
+            if verdict == DROPPED:
+                events.append(Event(best_mode, results[best_mode], at, "dropped"))
+                return False
+            events.append(Event(best_mode, results[best_mode], at, "paste" if shown is None else "replace"))
+            shown = best
+            return verdict != DONE
+
+    running = True
+    while pending and running:
         if shown is not None and all(order[p] > shown for p in pending):
             break   # whatever is still coming ranks below what is already on screen
         remaining = max(limit_s - (clock() - t0), 0.0)   # at the limit, still read what already arrived
         try:
-            mode, label = arrivals.get(timeout=remaining)
+            batch = [arrivals.get(timeout=remaining)]
         except queue.Empty:
             break
-        batch = [(mode, label)]
         # Answers that piled up while the last label was being typed are judged together (no pointless middle step), except
         # before the first label when an instant mode is listed: that one is always the first thing shown.
         while shown is not None or not instant_listed:
@@ -118,22 +144,9 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
             pending.discard(mode)
             if label:
                 results[mode] = label
-        best = min((order[m] for m in results), default=None)
-        if best is None or (shown is not None and best >= shown):
-            continue
-        best_mode = modes[best]
-        final = all(order[p] > best for p in pending)   # nothing still pending could beat this label
-        verdict = show(best_mode, results[best_mode], first=shown is None, final=final)
-        at = round((clock() - t0) * 1000)
-        if verdict == SKIPPED:
-            if final:
-                results.pop(best_mode, None)   # no better answer can change this: asking again would get the same no
-            continue
-        if verdict == DROPPED:
-            events.append(Event(best_mode, results[best_mode], at, "dropped"))
-            break
-        events.append(Event(best_mode, results[best_mode], at, "paste" if shown is None else "replace"))
-        shown = best
-        if verdict == DONE:
-            break
+        running = offer()
+    else:
+        pass
+    if running:
+        offer(force_final=True)   # out of time or waiting: whatever was held back is the best there will be
     return events, (modes[shown] if shown is not None else None)
