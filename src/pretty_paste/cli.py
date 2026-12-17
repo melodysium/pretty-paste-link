@@ -178,7 +178,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
 
     facts = typist.execute(plan, settle_ms=tc["paste_settle_ms"], modifier_timeout_ms=tc["modifier_release_timeout_ms"],
-                           restore_text=clipboard if tc["restore_clipboard"] else None)
+                           restore_text=clipboard if (tc["restore_clipboard"] and args.url is None) else None)
     try:  # bookkeeping after the paste has happened: failures here must not trigger a second paste
         if tc["hop_out"] and facts["arrows_sent"]:
             state_file.parent.mkdir(parents=True, exist_ok=True)
