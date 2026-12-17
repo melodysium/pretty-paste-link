@@ -34,9 +34,15 @@ def _one_line(text: str) -> str:
     return text if len(text) <= MAX_CHARS else text[:MAX_CHARS - 1] + "…"
 
 
-def _osascript(statement: str, message: str) -> list[str]:
+def _osascript(statement: str, message: str, *extra: str) -> list[str]:
     """The text travels as an argument, never inside the script, so no message can change what the script does."""
-    return ["osascript", "-e", "on run argv", "-e", statement, "-e", "end run", "--", message, TITLE]
+    return ["osascript", "-e", "on run argv", "-e", statement, "-e", "end run", "--", message, TITLE, *extra]
+
+
+def _short_path(path) -> str:
+    home = str(os.path.expanduser("~"))
+    p = str(path)
+    return "~" + p[len(home):] if p.startswith(home + "/") else p
 
 
 def _announce(cfg, kind: str, message: str) -> None:
@@ -44,12 +50,18 @@ def _announce(cfg, kind: str, message: str) -> None:
     for method in nc["methods"]:
         try:
             if method == "notification":
-                _spawn(_osascript("display notification (item 1 of argv) with title (item 2 of argv)", message))
+                # The banner belongs to osascript, so macOS opens Script Editor if it is clicked or its "Show" is pressed, and
+                # nothing a script can say changes that. The subtitle says where the details are instead.
+                _spawn(_osascript("display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
+                                  message, f"Details: {_short_path(cfg.log_path)}"))
             elif method == "sound":
                 _spawn(["afplay", os.path.expanduser(nc["sound_file"])])
             elif method == "dialog":
                 secs = max(1, int(nc["dialog_seconds"]))
-                _spawn(_osascript(f'display dialog (item 1 of argv) with title (item 2 of argv) buttons {{"OK"}} default button "OK" giving up after {secs}', message))
+                # "Show log" reveals the log file in Finder (the path is an argument, quoted by AppleScript, never part of the script)
+                _spawn(_osascript(f'set r to display dialog (item 1 of argv) with title (item 2 of argv) buttons {{"Show log", "OK"}} default button "OK" giving up after {secs}\n'
+                                  'if button returned of r is "Show log" then do shell script "open -R " & quoted form of (item 3 of argv)',
+                                  message, str(cfg.log_path)))
             elif method == "command":
                 if nc["command"]:
                     _spawn(["/bin/sh", "-c", nc["command"]], env={**os.environ, "PRETTY_PASTE_ERROR": message, "PRETTY_PASTE_ERROR_KIND": kind})

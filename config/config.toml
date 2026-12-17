@@ -73,7 +73,9 @@ max_lines = 1000            # the oldest lines are dropped as new ones are appen
 #   "command"       runs `command` with the text in $PRETTY_PASTE_ERROR and the kind (model, crash, update) in $PRETTY_PASTE_ERROR_KIND
 #   "none"
 methods = ["notification"]
-repeat_after_minutes = 30   # the same error is announced again only after this long; 0 = every time
+repeat_after_minutes = 0    # 0 = announce every time; N = the same error is announced again only after N minutes (always logged)
+#   Clicking a banner (or its "Show") opens Script Editor: the banner comes from osascript and a script cannot change that.
+#   The banner's subtitle names the log file; the "dialog" method has a "Show log" button that reveals it in Finder.
 # sound_file = "/System/Library/Sounds/Basso.aiff"
 # dialog_seconds = 15
 # command = ""

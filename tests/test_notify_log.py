@@ -165,14 +165,14 @@ class ConfigValues(unittest.TestCase):
         cfg, err = self.load('cache_dir = ""\n[notify]\nmethods = 3\nrepeat_after_minutes = "soon"\n[log]\nmax_lines = true\nfile = 5\n')
         self.assertEqual(cfg["cache_dir"], config.DEFAULTS["cache_dir"])   # (the harness points the default at a scratch dir)
         self.assertEqual(cfg["notify"]["methods"], config.DEFAULTS["notify"]["methods"])
-        self.assertEqual((cfg["notify"]["repeat_after_minutes"], cfg["log"]["max_lines"], cfg["log"]["file"]), (30, 1000, ""))
+        self.assertEqual((cfg["notify"]["repeat_after_minutes"], cfg["log"]["max_lines"], cfg["log"]["file"]), (0, 1000, ""))
         for name in ("cache_dir", "notify.methods", "notify.repeat_after_minutes", "log.max_lines", "log.file"):
             self.assertIn(name, err)
 
     def test_a_section_that_is_not_a_table_falls_back(self):
         cfg, err = self.load('notify = "x"\nlog = false\n')
         self.assertEqual(cfg["log"]["max_lines"], 1000)
-        self.assertEqual(cfg["notify"]["repeat_after_minutes"], 30)
+        self.assertEqual(cfg["notify"]["repeat_after_minutes"], 0)
         self.assertIn("notify", err)
 
     def test_a_single_method_name_is_a_list_of_one(self):
@@ -251,16 +251,35 @@ class Announcements(unittest.TestCase):
             with mock.patch("sys.stderr", new_callable=io.StringIO):
                 notify.report_error(unwritable, "model", "x")   # must not raise
 
-    def test_numbers_do_not_defeat_the_de_duplication(self):
+    def test_the_default_announces_every_time(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"]})
+            for t in (1.0, 2.0, 3.0):
+                notify.report_error(cfg, "model", "Model call failed: auth", now=t)
+        self.assertEqual(len(self.spawned), 3)
+
+    def test_the_banner_names_the_log_and_the_dialog_can_reveal_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification", "dialog"]})
+            notify.report_error(cfg, "crash", "boom")
+        banner, dialog = (a for a, _ in self.spawned)
+        self.assertIn("subtitle", " ".join(banner))
+        self.assertEqual(banner[-1], notify._short_path(cfg.log_path).join(["Details: ", ""]))
+        self.assertIn('"Show log"', " ".join(dialog))
+        self.assertIn("open -R", " ".join(dialog))
+        self.assertEqual(dialog[-1], str(cfg.log_path))   # data, not script text
+        self.assertNotIn(str(cfg.log_path), " ".join(dialog[:dialog.index("--")]))
+
+    def test_numbers_do_not_defeat_the_de_duplication(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = cfg_in(td, notify={"methods": ["notification"], "repeat_after_minutes": 30})
             notify.report_error(cfg, "crash", "Boom at 0x7f3a91 line 12", now=100.0)
             notify.report_error(cfg, "crash", "Boom at 0x7c0211 line 99", now=101.0)
             self.assertEqual(len(self.spawned), 1)
 
     def test_a_clock_set_back_does_not_silence_an_error_forever(self):
         with tempfile.TemporaryDirectory() as td:
-            cfg = cfg_in(td, notify={"methods": ["notification"]})
+            cfg = cfg_in(td, notify={"methods": ["notification"], "repeat_after_minutes": 30})
             notify.report_error(cfg, "crash", "x", now=10_000_000.0)
             notify.report_error(cfg, "crash", "x", now=1000.0)
             self.assertEqual(len(self.spawned), 2)
@@ -269,13 +288,13 @@ class Announcements(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"]})
             notify.report_error(cfg, "crash", "a\x00b")
-        self.assertEqual(self.spawned[0][0][-2], "ab")
+        self.assertEqual(self.spawned[0][0][-3], "ab")
 
     def test_long_messages_are_cut_to_one_short_line(self):
         with tempfile.TemporaryDirectory() as td:
             cfg = cfg_in(td, notify={"methods": ["notification"]})
             notify.report_error(cfg, "crash", "line one\n" + "x" * 1000)
-        text = self.spawned[0][0][-2]
+        text = self.spawned[0][0][-3]
         self.assertNotIn("\n", text)
         self.assertLessEqual(len(text), notify.MAX_CHARS)
 

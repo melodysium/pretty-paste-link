@@ -218,9 +218,10 @@ Every press adds one line to the log (`cache_dir`/`pretty-paste.log`, or `[log] 
 `[log] enabled = false`, and are also announced as set in `[notify] methods`: `notification` (a macOS banner, the default),
 `sound`, `dialog` (a window that takes keyboard focus: it can swallow what you type next, so it is not the default), `command`
 (your own program, with the text in `$PRETTY_PASTE_ERROR`) or `none`. The same error is announced at most once per
-`repeat_after_minutes` (30), so an expired model login is one banner, not one per press. Announced: a failed model call, a crash
+`repeat_after_minutes` (0 by default: every time; set it to 30 to get one banner per half hour for the same error). Announced: a failed model call, a crash
 (after the plain paste fallback has run), and a failed label update. A timed-out model call counts as a failure. Banners come from
-`osascript`, and macOS may refuse to show notifications from whatever program Karabiner starts: if you never see one, check
+`osascript`: clicking one, or its "Show" button, opens Script Editor (a script cannot change that), so the banner's subtitle names the log
+file instead, and the `dialog` method has a "Show log" button that reveals it in Finder. macOS may refuse to show notifications from whatever program Karabiner starts: if you never see one, check
 System Settings → Notifications, or use `sound` or `command`.
 
 The Karabiner rule also appends anything printed to stderr to `~/.cache/pretty-paste/stderr.log`. That path is written into the

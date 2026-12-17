@@ -91,7 +91,7 @@ DEFAULTS: dict = {
         # Any of: "notification" (a macOS banner), "sound", "dialog" (a window that takes focus: it can swallow what you type next),
         # "command" (your own program: gets the text in $PRETTY_PASTE_ERROR and the kind in $PRETTY_PASTE_ERROR_KIND), "none".
         "methods": ["notification"],
-        "repeat_after_minutes": 30,   # the same error is announced again only after this long (it is always logged); 0 = every time
+        "repeat_after_minutes": 0,    # 0 = announce every time; N = the same error is announced again only after N minutes (it is always logged)
         "sound_file": "/System/Library/Sounds/Basso.aiff",
         "dialog_seconds": 15,         # a dialog closes itself after this long
         "command": "",
