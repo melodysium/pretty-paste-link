@@ -59,6 +59,9 @@ class Event:
 # What `show` answers: keep waiting for better labels, stop because nothing more can be applied, or the label was
 # not applied (the user touched something) and everything after it is moot too.
 CONTINUE, DONE, DROPPED = "continue", "done", "dropped"
+# ...and SKIPPED: left the screen alone on purpose (unchanged, URL-shaped, or not countable while a better answer may still come).
+# The label is not "shown"; if a better answer can still arrive it stays eligible and is offered again when nothing better does.
+SKIPPED = "skipped"
 
 
 def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
@@ -122,6 +125,10 @@ def orchestrate(modes: list[str], jobs: dict[str, Callable[[], str | None]],
         final = all(order[p] > best for p in pending)   # nothing still pending could beat this label
         verdict = show(best_mode, results[best_mode], first=shown is None, final=final)
         at = round((clock() - t0) * 1000)
+        if verdict == SKIPPED:
+            if final:
+                results.pop(best_mode, None)   # no better answer can change this: asking again would get the same no
+            continue
         if verdict == DROPPED:
             events.append(Event(best_mode, results[best_mode], at, "dropped"))
             break
