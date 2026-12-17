@@ -134,5 +134,10 @@ def load(path: Path | None = None, env: dict | None = None) -> Config:
     data = DEFAULTS
     if path:
         with open(path, "rb") as f:
-            data = _merge(DEFAULTS, tomllib.load(f))
+            raw = tomllib.load(f)
+        if "send_page_title" in raw.get("llm", {}):
+            import sys
+            print(f"pretty-paste: {path}: llm.send_page_title is no longer an option (the model always gets the page title); "
+                  "use fetch.skip_hosts or --no-fetch to keep a page away from it", file=sys.stderr)
+        data = _merge(DEFAULTS, raw)
     return Config(copy.deepcopy(data), path)
